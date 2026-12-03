@@ -1,0 +1,524 @@
+import { userGet, userSet, userRemove } from "./userStorage";
+
+export const MARKETS = [
+  "Forex",
+  "Synthetic Indices",
+  "Cryptocurrency",
+  "Stocks",
+  "Meme Coins",
+] as const;
+
+export type Market = (typeof MARKETS)[number];
+
+const MARKET_KEY = "monaarchx_market";
+
+export function getMarket(): Market | null {
+  if (typeof window === "undefined") return null;
+  const saved = userGet(MARKET_KEY);
+  return MARKETS.find((m) => m === saved) ?? null;
+}
+
+export function saveMarket(market: Market) {
+  userSet(MARKET_KEY, market);
+}
+
+// ─────────────────────────────────────────────
+// ACCOUNTS & TRADES
+// ─────────────────────────────────────────────
+
+export type Account = {
+  id: string;
+  name: string;
+  type: string;
+  broker: string;
+  market?: Market;
+  currency: string;
+  number: string;
+  balance: number;
+  equity: number;
+  initial: number;
+  propFirm: null | {
+    phase: string;
+    current: number;
+    target: number;
+  };
+};
+
+export type Trade = {
+  id: string;
+  accountId: string;
+  accountName: string;
+  assetClass: string;
+  instrument: string;
+  direction: "BUY" | "SELL";
+  entryPrice: number;
+  exitPrice: number | null;
+  stopLoss: number;
+  takeProfit: number;
+  lotSize: number;
+  riskPct: number;
+  pnl: number | null;
+  status: "Open" | "Closed";
+  date: string;
+  exitDate?: string;
+  compliant: boolean;
+  timeframe?: string;
+  session?: string;
+  setup?: string;
+  screenshots?: {
+    before?: string;
+    during?: string;
+    after?: string;
+  };
+};
+
+export const starterAccounts: Account[] = [
+  {
+    id: "1",
+    name: "Personal Live",
+    type: "Personal",
+    broker: "IC Markets",
+    market: "Forex",
+    currency: "USD",
+    number: "•• 4821",
+    balance: 10847,
+    equity: 10847,
+    initial: 10000,
+    propFirm: null,
+  },
+  {
+    id: "2",
+    name: "FTMO Challenge",
+    type: "Challenge",
+    broker: "FTMO",
+    market: "Forex",
+    currency: "USD",
+    number: "100k Eval",
+    balance: 102340,
+    equity: 102340,
+    initial: 100000,
+    propFirm: { phase: "Phase 1", current: 2.34, target: 10 },
+  },
+  {
+    id: "3",
+    name: "Demo Practice",
+    type: "Demo",
+    broker: "MetaQuotes",
+    market: "Forex",
+    currency: "USD",
+    number: "DEMO 7725",
+    balance: 4210,
+    equity: 4210,
+    initial: 5000,
+    propFirm: null,
+  },
+];
+
+export const starterTrades: Trade[] = [
+  {
+    id: "t1",
+    accountId: "1",
+    accountName: "Personal Live",
+    assetClass: "Forex",
+    instrument: "GBPUSD",
+    direction: "BUY",
+    entryPrice: 1.264,
+    exitPrice: 1.271,
+    stopLoss: 1.261,
+    takeProfit: 1.271,
+    lotSize: 0.5,
+    riskPct: 1,
+    pnl: 350,
+    status: "Closed",
+    date: "2025-05-01",
+    compliant: true,
+  },
+  {
+    id: "t2",
+    accountId: "2",
+    accountName: "FTMO Challenge",
+    assetClass: "Forex",
+    instrument: "XAUUSD",
+    direction: "SELL",
+    entryPrice: 2345.5,
+    exitPrice: 2352.0,
+    stopLoss: 2352.0,
+    takeProfit: 2325.0,
+    lotSize: 1.0,
+    riskPct: 0.5,
+    pnl: -650,
+    status: "Closed",
+    date: "2025-05-02",
+    compliant: false,
+  },
+  {
+    id: "t3",
+    accountId: "2",
+    accountName: "FTMO Challenge",
+    assetClass: "Forex",
+    instrument: "EURUSD",
+    direction: "BUY",
+    entryPrice: 1.072,
+    exitPrice: null,
+    stopLoss: 1.069,
+    takeProfit: 1.081,
+    lotSize: 2.0,
+    riskPct: 1,
+    pnl: null,
+    status: "Open",
+    date: "2025-05-03",
+    compliant: true,
+  },
+];
+
+const ACCOUNTS_KEY = "monaarchx_accounts";
+const TRADES_KEY = "monaarchx_trades";
+
+export function getAccounts(): Account[] {
+  if (typeof window === "undefined") return [];
+  const saved = userGet(ACCOUNTS_KEY);
+  return saved ? JSON.parse(saved) : [];
+}
+
+export function saveAccounts(accounts: Account[]) {
+  userSet(ACCOUNTS_KEY, JSON.stringify(accounts));
+}
+
+export function getTrades(): Trade[] {
+  if (typeof window === "undefined") return [];
+  const saved = userGet(TRADES_KEY);
+  return saved ? JSON.parse(saved) : [];
+}
+
+export function saveTrades(trades: Trade[]) {
+  userSet(TRADES_KEY, JSON.stringify(trades));
+}
+
+// ─────────────────────────────────────────────
+// JOURNAL
+// ─────────────────────────────────────────────
+
+export type JournalCategory = "Pre-Market" | "Trade Review" | "Psychology";
+
+export type JournalEntry = {
+  id: string;
+  category: JournalCategory;
+  title: string;
+  date: string;
+  tradeId?: string;
+  market?: Market;
+  content: string;
+  emotion?: string;
+  confidence?: number;
+  discipline?: number;
+  mistakes?: string;
+  lessons?: string;
+  screenshots?: string[];
+};
+
+export const starterJournal: JournalEntry[] = [
+  {
+    id: "j1",
+    category: "Pre-Market",
+    title: "London session plan",
+    date: "2025-05-01",
+    market: "Forex",
+    content:
+      "GBPUSD bullish on H4. Waiting for a sweep of Asian lows before looking for buys.",
+    confidence: 7,
+  },
+  {
+    id: "j2",
+    category: "Trade Review",
+    title: "XAUUSD sell got stopped out",
+    date: "2025-05-02",
+    tradeId: "t2",
+    market: "Forex",
+    content:
+      "Entered before confirmation. Price swept my stop before moving in my direction.",
+    emotion: "Impatient",
+    confidence: 4,
+    discipline: 3,
+    mistakes: "Entered without a break of structure.",
+    lessons: "Wait for BOS on the entry timeframe before executing.",
+  },
+  {
+    id: "j3",
+    category: "Psychology",
+    title: "Felt pressure after the loss",
+    date: "2025-05-02",
+    market: "Forex",
+    content:
+      "Wanted to win the money back immediately. Closed the charts instead.",
+    emotion: "Frustrated",
+    discipline: 8,
+  },
+];
+
+const JOURNAL_KEY = "monaarchx_journal";
+
+export function getJournal(): JournalEntry[] {
+  if (typeof window === "undefined") return [];
+  const saved = userGet(JOURNAL_KEY);
+  return saved ? JSON.parse(saved) : [];
+}
+
+export function saveJournal(entries: JournalEntry[]) {
+  userSet(JOURNAL_KEY, JSON.stringify(entries));
+}
+
+// ─────────────────────────────────────────────
+// TRADING PLAN (PER MARKET)
+// ─────────────────────────────────────────────
+
+export type TradingPlan = {
+  version: number;
+  updatedAt: string;
+  planName: string;
+  tradingStyle: string;
+  summary: string;
+  instruments: string;
+  timeframes: string;
+  riskPerTrade: string;
+  methodology: string;
+  marketStructure: string;
+  directionalBias: string;
+  keyLevels: string;
+  liquidityConcepts: string;
+  entryModels: string;
+  exitModels: string;
+  maxDailyLoss: string;
+  maxTradesPerDay: string;
+  tradingSessions: string;
+  entryRequirements: string;
+  exitRequirements: string;
+  riskManagement: string;
+};
+
+export const starterPlan: TradingPlan = {
+  version: 1,
+  updatedAt: "2025-05-01",
+  planName: "Forex Liquidity & Structure Plan",
+  tradingStyle: "Intraday / Smart Money Concepts",
+  summary:
+    "Trade with higher-timeframe order flow after liquidity sweeps during London and New York sessions.",
+  instruments: "GBPUSD, EURUSD, XAUUSD",
+  timeframes: "H4 (Bias), M15 (Structure), M5 (Entry)",
+  riskPerTrade: "1% max per trade",
+  methodology: "Smart Money Concepts (SMC) + Market Structure",
+  marketStructure:
+    "Identify H4 swing highs/lows and wait for clear Break of Structure (BOS).",
+  directionalBias:
+    "Only buy in bullish H4 structure and sell in bearish H4 structure.",
+  keyLevels:
+    "Daily highs/lows, H4 order blocks, and unmitigated Fair Value Gaps (FVG).",
+  liquidityConcepts:
+    "Wait for Asian high/low or equal highs/lows to be swept before looking for entries.",
+  entryModels:
+    "Sweep of liquidity → M5 Change of Character (CHoCH) → Retest of FVG or Order Block.",
+  exitModels:
+    "Take partials at 1:2 R:R, move stop loss to breakeven, target opposing liquidity.",
+  maxDailyLoss: "2% (or 2 losing trades)",
+  maxTradesPerDay: "2 trades maximum",
+  tradingSessions: "London (7am–11am GMT) & New York (1pm–4pm GMT)",
+  entryRequirements:
+    "HTF bias aligned, liquidity swept, BOS/CHoCH confirmed, minimum 1:2 R:R, no high-impact news in 30 mins.",
+  exitRequirements:
+    "Do not close early out of fear. Exit only at TP, SL, or if M15 structure breaks against the trade.",
+  riskManagement:
+    "Never move stop loss wider. Risk 1% on A+ setups, 0.5% on funded/challenge accounts.",
+};
+
+export function starterPlanForMarket(market: Market): TradingPlan {
+  if (market === "Forex") return starterPlan;
+
+  const presets: Record<Exclude<Market, "Forex">, Partial<TradingPlan>> = {
+    "Synthetic Indices": {
+      planName: "Synthetic Indices Structure Plan",
+      tradingStyle: "Intraday / Price Action & Structure",
+      summary:
+        "Trade clean structure breaks and retests on synthetic indices during focused 2-hour windows.",
+      instruments: "Volatility 75, Boom 1000, Crash 500",
+      tradingSessions:
+        "24/7 market — trade only two planned 2-hour windows per day",
+      entryRequirements:
+        "HTF structure aligned, key level tapped, M5 confirmation candle, minimum 1:2 R:R.",
+    },
+    Cryptocurrency: {
+      planName: "Crypto Momentum & Liquidity Plan",
+      tradingStyle: "Intraday / Swing Structure",
+      summary:
+        "Trade BTC and major alts around key session opens and liquidity sweeps.",
+      instruments: "BTCUSD, ETHUSD, SOLUSD",
+      timeframes: "D1/H4 (Bias), H1 (Structure), M15 (Entry)",
+      tradingSessions: "NY Open & Daily Close windows",
+      entryRequirements:
+        "BTC bias aligned, funding/volatility normal, key level reclaim or sweep, minimum 1:2 R:R.",
+    },
+    Stocks: {
+      planName: "US Equities Opening Range Plan",
+      tradingStyle: "Intraday / Opening Range & Structure",
+      summary:
+        "Trade liquid large-cap stocks during the US market open with clear catalysts and levels.",
+      instruments: "AAPL, TSLA, NVDA",
+      timeframes: "D1 (Levels), M15 (Opening Range), M5 (Entry)",
+      tradingSessions: "New York Equity Open (9:30am–11:30am EST)",
+      entryRequirements:
+        "Pre-market levels marked, SPY/QQQ direction aligned, clean break and retest, minimum 1:2 R:R.",
+    },
+    "Meme Coins": {
+      planName: "Meme Coin Momentum & Strict Risk Plan",
+      tradingStyle: "Momentum / Breakout & Pullback",
+      summary:
+        "Trade high-volume narrative runners with reduced size and strict invalidation.",
+      instruments: "DOGE, PEPE, BONK",
+      timeframes: "H4/H1 (Trend), M15/M5 (Execution)",
+      riskPerTrade: "0.25%–0.5% max per trade",
+      tradingSessions: "High-volume market hours only",
+      entryRequirements:
+        "Strong volume, clear invalidation level, no chasing vertical candles, minimum 1:3 R:R.",
+    },
+  };
+
+  return {
+    ...starterPlan,
+    ...presets[market],
+  };
+}
+
+function planKeyForMarket(market: Market) {
+  return market === "Forex"
+    ? "monaarchx_plan_versions"
+    : `monaarchx_plan_versions_${market}`;
+}
+
+export function getPlanVersions(market?: Market | null): TradingPlan[] {
+  const target: Market = market ?? getMarket() ?? "Forex";
+  const fallback = [starterPlanForMarket(target)];
+
+  if (typeof window === "undefined") return fallback;
+
+  const saved = userGet(planKeyForMarket(target));
+  return saved ? JSON.parse(saved) : fallback;
+}
+
+export function getTradingPlan(market?: Market | null): TradingPlan {
+  const target: Market = market ?? getMarket() ?? "Forex";
+  const versions = getPlanVersions(target);
+
+  return versions[versions.length - 1] ?? starterPlanForMarket(target);
+}
+
+export function saveTradingPlan(plan: TradingPlan, market?: Market | null) {
+  const target: Market = market ?? getMarket() ?? "Forex";
+  const versions = getPlanVersions(target);
+
+  versions.push(plan);
+  userSet(planKeyForMarket(target), JSON.stringify(versions));
+}
+
+// ─────────────────────────────────────────────
+// AI DECISIONS
+// ─────────────────────────────────────────────
+
+export type AIDecisionStatus = "accepted" | "rejected";
+
+export type AIDecision = {
+  id: string;
+  title: string;
+  status: AIDecisionStatus;
+  decidedAt: string;
+  createdVersion?: number;
+};
+
+const AI_DECISIONS_KEY = "monaarchx_ai_decisions";
+
+export function getAIDecisions(): Record<string, AIDecision> {
+  if (typeof window === "undefined") return {};
+  const saved = userGet(AI_DECISIONS_KEY);
+
+  try {
+    return saved ? JSON.parse(saved) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveAIDecision(decision: AIDecision) {
+  const decisions = getAIDecisions();
+  decisions[decision.id] = decision;
+  userSet(AI_DECISIONS_KEY, JSON.stringify(decisions));
+}
+
+export function clearAIDecisions() {
+  userRemove(AI_DECISIONS_KEY);
+}
+
+// ─────────────────────────────────────────────
+// PROFILE
+// ─────────────────────────────────────────────
+
+export type Profile = {
+  name: string;
+  email: string;
+  tradingStyle: string;
+  bio: string;
+  createdAt: string;
+};
+
+export const starterProfile: Profile = {
+  name: "Trader",
+  email: "trader@monaarchx.app",
+  tradingStyle: "SMC / Market Structure",
+  bio: "",
+  createdAt: "2025-05-01",
+};
+
+const PROFILE_KEY = "monaarchx_profile";
+
+export function getProfile(): Profile {
+  if (typeof window === "undefined") return starterProfile;
+  const saved = userGet(PROFILE_KEY);
+  return saved ? JSON.parse(saved) : starterProfile;
+}
+
+export function saveProfile(profile: Profile) {
+  userSet(PROFILE_KEY, JSON.stringify(profile));
+}
+
+// ─────────────────────────────────────────────
+// MARKET FILTERS
+// ─────────────────────────────────────────────
+
+export function tradesForMarket(
+  trades: Trade[],
+  market: Market | null
+): Trade[] {
+  if (!market) return [];
+
+  return trades.filter(
+    (trade) => (trade.assetClass?.trim() || "Forex") === market
+  );
+}
+
+export function accountsForMarket(
+  accounts: Account[],
+  market: Market | null
+): Account[] {
+  if (!market) return [];
+
+  return accounts.filter(
+    (account) => (account.market?.trim() || "Forex") === market
+  );
+}
+
+export function journalForMarket(
+  entries: JournalEntry[],
+  market: Market | null
+): JournalEntry[] {
+  if (!market) return [];
+
+  return entries.filter(
+    (entry) => (entry.market?.trim() || "Forex") === market
+  );
+}
