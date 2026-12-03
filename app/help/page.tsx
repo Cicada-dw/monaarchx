@@ -18,7 +18,7 @@ const sections = [
     body: "Link Trade Reviews to trades, log emotion and discipline, and write mistakes and lessons. That's how Monaarchx spots recurring problems.",
   },
   {
-    title: "Track the journey",
+    title: "Track the journey...",
     body: "Use Achievements for milestones and certificates, and the Calendar for monthly P&L and daily results. Make progress visible.",
   },
   {
