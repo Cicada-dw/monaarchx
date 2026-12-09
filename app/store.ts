@@ -37,10 +37,14 @@ export type Account = {
   balance: number;
   equity: number;
   initial: number;
+  status?: "Open" | "Closed";
   propFirm: null | {
     phase: string;
     current: number;
     target: number;
+    maxDrawdown?: number;
+    dailyDrawdown?: number;
+    minTradingDays?: number;
   };
 };
 
@@ -476,14 +480,16 @@ export const starterProfile: Profile = {
 
 const PROFILE_KEY = "monaarchx_profile";
 
+/**
+ * Reads the profile that used to live in localStorage.
+ *
+ * Only the database profile load calls this, to carry the old value across
+ * on first login. Nothing writes here any more.
+ */
 export function getProfile(): Profile {
   if (typeof window === "undefined") return starterProfile;
   const saved = userGet(PROFILE_KEY);
   return saved ? JSON.parse(saved) : starterProfile;
-}
-
-export function saveProfile(profile: Profile) {
-  userSet(PROFILE_KEY, JSON.stringify(profile));
 }
 
 // ─────────────────────────────────────────────
@@ -492,33 +498,33 @@ export function saveProfile(profile: Profile) {
 
 export function tradesForMarket(
   trades: Trade[],
-  market: Market | null
+  market: Market | null,
 ): Trade[] {
   if (!market) return [];
 
   return trades.filter(
-    (trade) => (trade.assetClass?.trim() || "Forex") === market
+    (trade) => (trade.assetClass?.trim() || "Forex") === market,
   );
 }
 
 export function accountsForMarket(
   accounts: Account[],
-  market: Market | null
+  market: Market | null,
 ): Account[] {
   if (!market) return [];
 
   return accounts.filter(
-    (account) => (account.market?.trim() || "Forex") === market
+    (account) => (account.market?.trim() || "Forex") === market,
   );
 }
 
 export function journalForMarket(
   entries: JournalEntry[],
-  market: Market | null
+  market: Market | null,
 ): JournalEntry[] {
   if (!market) return [];
 
   return entries.filter(
-    (entry) => (entry.market?.trim() || "Forex") === market
+    (entry) => (entry.market?.trim() || "Forex") === market,
   );
 }

@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getProfile } from "./store";
 import { supabase } from "./lib/supabase";
+import { fetchProfile } from "./lib/supabaseData";
 
 export default function ProfileMenu() {
   const router = useRouter();
@@ -14,9 +14,21 @@ export default function ProfileMenu() {
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    const p = getProfile();
-    setName(p.name || "Trader");
-    setStyle(p.tradingStyle ?? "");
+    let active = true;
+
+    fetchProfile()
+      .then((p) => {
+        if (!active) return;
+        setName(p.name || "Trader");
+        setStyle(p.tradingStyle ?? "");
+      })
+      .catch(() => {
+        // Fall back to the menu default if the profile cannot be loaded.
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleSignOut() {

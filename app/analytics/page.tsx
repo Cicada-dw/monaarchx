@@ -218,10 +218,28 @@ export default function AnalyticsPage() {
   return (
     <AppShell title="Analytics">
       <p className="mt-2 text-slate-400">
-        {market} performance — where your edge comes from, and where it leaks.
-      </p>
+              {market} performance — where your edge comes from, and where it leaks.
+            </p>
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="mt-4 flex flex-col gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-blue-200">
+                  AI Trading Coach
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Account-specific weaknesses, strategy and behavior review, plus
+                  progress tracking. Rule-based v1 while the live model is pending.
+                </p>
+              </div>
+              <Link
+                href="/analytics/ai-coach"
+                className="shrink-0 rounded-lg border border-blue-400/40 bg-blue-500/10 px-3 py-2 text-center text-xs font-medium text-blue-100 hover:bg-blue-500/20"
+              >
+                Open AI Trading Coach →
+              </Link>
+            </div>
+
+            <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Win Rate"
           value={`${s.winRate.toFixed(1)}%`}

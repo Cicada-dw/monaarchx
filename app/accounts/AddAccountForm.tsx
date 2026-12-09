@@ -10,6 +10,7 @@ import {
 
 export type NewAccount = {
   name: string;
+  number?: string;
   broker: string;
   type: string;
   currency: string;
@@ -19,6 +20,7 @@ export type NewAccount = {
     target: number;
     maxDrawdown: number;
     dailyDrawdown: number;
+    minTradingDays: number;
   };
 };
 
@@ -76,6 +78,7 @@ export default function AddAccountForm({
 
     const name = String(form.get("name") ?? "").trim();
     const broker = String(form.get("broker") ?? "").trim();
+    const accountNumber = String(form.get("accountNumber") ?? "").trim();
     const balanceText = String(form.get("initialBalance") ?? "");
     const initialBalance = Number(balanceText);
 
@@ -96,12 +99,18 @@ export default function AddAccountForm({
           target: Number(form.get("target")),
           maxDrawdown: Number(form.get("maxDrawdown")),
           dailyDrawdown: Number(form.get("dailyDrawdown")),
+          minTradingDays: Number(form.get("minTradingDays")),
         }
       : null;
 
     if (
       propFirm &&
-      [propFirm.target, propFirm.maxDrawdown, propFirm.dailyDrawdown].some(
+      [
+        propFirm.target,
+        propFirm.maxDrawdown,
+        propFirm.dailyDrawdown,
+        propFirm.minTradingDays,
+      ].some(
         (value) => !Number.isFinite(value) || value <= 0,
       )
     ) {
@@ -111,6 +120,7 @@ export default function AddAccountForm({
 
     const account: NewAccount = {
       name,
+      number: accountNumber,
       broker,
       type: String(form.get("accountType") ?? "Personal"),
       currency: String(form.get("currency") ?? "USD"),
@@ -180,6 +190,14 @@ export default function AddAccountForm({
             placeholder="e.g. IC Markets, FTMO"
             maxLength={100}
             required
+          />
+
+          <InputField
+            label="Account number"
+            name="accountNumber"
+            placeholder="e.g. 498778"
+            inputMode="numeric"
+            maxLength={20}
           />
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -277,6 +295,17 @@ export default function AddAccountForm({
                   min="0.01"
                   max="100"
                   step="any"
+                  placeholder="5"
+                  required
+                />
+
+                <InputField
+                  label="Minimum trading days"
+                  name="minTradingDays"
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="1"
                   placeholder="5"
                   required
                 />

@@ -68,8 +68,97 @@ body {
   animation: fade-up 0.4s ease-out backwards;
 }
 
+/* ── Calendar dialog ─────────────────────────── */
+
+@keyframes calendar-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes calendar-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+dialog[open] {
+  animation: calendar-dialog-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+dialog::backdrop {
+  animation: calendar-backdrop-in 180ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-up {
+  dialog[open],
+  dialog::backdrop {
     animation: none;
   }
+}
+
+/* ── Glass cards ─────────────────────────────── */
+
+.glass-card {
+  border: 1px solid rgb(255 255 255 / 0.1);
+  background-color: rgb(255 255 255 / 0.05);
+  backdrop-filter: blur(12px);
+}
+
+.glass-panel {
+  border: 1px solid rgb(255 255 255 / 0.1);
+  background-color: rgb(255 255 255 / 0.05);
+  backdrop-filter: blur(12px);
+}
+
+/* ── Scrollbars ─────────────────────────────── */
+
+.scrollbar-subtle {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(71 85 105 / 0.9) rgb(15 23 42 / 0.6);
+}
+
+.scrollbar-subtle::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.scrollbar-subtle::-webkit-scrollbar-track {
+  background: rgb(15 23 42 / 0.6);
+  border-radius: 9999px;
+}
+
+.scrollbar-subtle::-webkit-scrollbar-thumb {
+  background: rgb(71 85 105 / 0.9);
+  border: 2px solid rgb(15 23 42 / 0.6);
+  border-radius: 9999px;
+}
+
+.scrollbar-subtle::-webkit-scrollbar-thumb:hover {
+  background: rgb(100 116 139 / 1);
+}
+
+.scrollbar-subtle::-webkit-scrollbar-button {
+  display: none;
+}
+
+@keyframes fill-bar {
+  from {
+    width: 0%;
+  }
+  to {
+    width: var(--target-width, 0%);
+  }
+}
+
+.animate-fill-bar {
+  animation: fill-bar 1s ease-out forwards;
 }

@@ -21,6 +21,7 @@ import {
   fetchAccounts,
   fetchTrades,
   removeAccount,
+  syncAccountStatuses,
 } from "../lib/supabaseData";
 
 export default function DashboardPage() {
@@ -45,6 +46,9 @@ export default function DashboardPage() {
         ]);
         setAccounts(accs);
         setTrades(trds);
+        void syncAccountStatuses()
+          .then((updated) => setAccounts(updated))
+          .catch(() => {});
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load data");
       } finally {
@@ -90,10 +94,6 @@ export default function DashboardPage() {
   }
 
   const marketTrades = tradesForMarket(trades, market);
-  const tradeCounts: Record<string, number> = {};
-  marketTrades.forEach((t) => {
-    tradeCounts[t.accountId] = (tradeCounts[t.accountId] ?? 0) + 1;
-  });
 
   const handleOpen = (id: string) => router.push(`/dashboard/${id}`);
 
@@ -125,10 +125,10 @@ export default function DashboardPage() {
     <AppShell title="Dashboard">
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-slate-400">Your {market} accounts.</p>
-          <p className="mt-1 text-xs text-slate-500">
-            Click an account to open its dashboard.
+          <p className="text-xs uppercase tracking-wider text-slate-500">
+            {market}
           </p>
+          <p className="mt-1 text-xl font-semibold">Your Accounts</p>
         </div>
         <button
           onClick={() => setShowForm(!showForm)}
@@ -140,7 +140,7 @@ export default function DashboardPage() {
 
       <AccountsOverview
         accounts={accountsForMarket(accounts, market)}
-        tradeCounts={tradeCounts}
+        trades={marketTrades}
         onOpen={handleOpen}
         onDelete={deleteAccount}
       />

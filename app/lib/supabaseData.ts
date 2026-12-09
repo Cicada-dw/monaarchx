@@ -1,11 +1,14 @@
 import { supabase } from "./supabase";
 import {
   starterPlanForMarket,
+  getProfile,
+  starterProfile,
   type Account,
   type Market,
   type Trade,
   type TradingPlan,
   type JournalEntry,
+  type Profile,
 } from "../store";
 
 type AccountRow = {
@@ -23,7 +26,12 @@ type AccountRow = {
     phase: string;
     current: number | string;
     target: number | string;
+    maxDrawdown?: number;
+    dailyDrawdown?: number;
+    minTradingDays?: number;
+    closed?: boolean;
   } | null;
+  status?: "Open" | "Closed";
 };
 
 type TradeRow = {
@@ -62,11 +70,29 @@ export function mapAccount(row: AccountRow): Account {
     balance: Number(row.balance),
     equity: Number(row.equity),
     initial: Number(row.initial),
+    status:
+      row.prop_firm && "closed" in row.prop_firm
+        ? row.prop_firm.closed
+          ? "Closed"
+          : "Open"
+        : row.status ?? "Open",
     propFirm: row.prop_firm
       ? {
           phase: row.prop_firm.phase,
           current: Number(row.prop_firm.current),
           target: Number(row.prop_firm.target),
+          maxDrawdown:
+            row.prop_firm.maxDrawdown != null
+              ? Number(row.prop_firm.maxDrawdown)
+              : undefined,
+          dailyDrawdown:
+            row.prop_firm.dailyDrawdown != null
+              ? Number(row.prop_firm.dailyDrawdown)
+              : undefined,
+          minTradingDays:
+            row.prop_firm.minTradingDays != null
+              ? Number(row.prop_firm.minTradingDays)
+              : undefined,
         }
       : null,
   };
@@ -119,6 +145,7 @@ export async function fetchTrades(): Promise<Trade[]> {
 export async function createAccount(
   data: {
     name: string;
+    number?: string;
     broker: string;
     type: string;
     currency: string;
@@ -128,6 +155,7 @@ export async function createAccount(
       target: number;
       maxDrawdown: number;
       dailyDrawdown: number;
+      minTradingDays: number;
     } | null;
   },
   market: Market,
@@ -145,7 +173,7 @@ export async function createAccount(
       broker: data.broker,
       market,
       currency: data.currency,
-      number: "•• " + Math.floor(1000 + Math.random() * 9000),
+      number: data.number?.trim() || "•• " + Math.floor(1000 + Math.random() * 9000),
       balance: data.initialBalance,
       equity: data.initialBalance,
       initial: data.initialBalance,
@@ -154,6 +182,10 @@ export async function createAccount(
             phase: data.propFirm.phase,
             current: 0,
             target: data.propFirm.target,
+            maxDrawdown: data.propFirm.maxDrawdown,
+            dailyDrawdown: data.propFirm.dailyDrawdown,
+            minTradingDays: data.propFirm.minTradingDays,
+            closed: false,
           }
         : null,
     })
@@ -162,6 +194,119 @@ export async function createAccount(
 
   if (error) throw error;
   return mapAccount(inserted as AccountRow);
+}
+
+export async function updateAccountLimits(
+  id: string,
+  limits: {
+    maxDrawdown: number;
+    dailyDrawdown: number;
+    minTradingDays: number;
+  },
+): Promise<Account> {
+  const { data: currentRow, error: selectError } = await supabase
+    .from("accounts")
+    .select("prop_firm")
+    .eq("id", id)
+    .single();
+  if (selectError) throw selectError;
+
+  const existing = (currentRow?.prop_firm ?? {}) as Record<string, unknown>;
+  const { data: updated, error } = await supabase
+    .from("accounts")
+    .update({
+      prop_firm: {
+        ...existing,
+        maxDrawdown: limits.maxDrawdown,
+        dailyDrawdown: limits.dailyDrawdown,
+        minTradingDays: limits.minTradingDays,
+      },
+    })
+    .eq("id", id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAccount(updated as AccountRow);
+}
+
+export async function updateAccountStatus(
+  id: string,
+  status: "Open" | "Closed",
+): Promise<Account> {
+  const { data: currentRow, error: selectError } = await supabase
+    .from("accounts")
+    .select("prop_firm")
+    .eq("id", id)
+    .single();
+  if (selectError) throw selectError;
+
+  const existing = (currentRow?.prop_firm ?? {}) as Record<string, unknown>;
+  const { data: updated, error } = await supabase
+    .from("accounts")
+    .update({
+      prop_firm: { ...existing, closed: status === "Closed" },
+    })
+    .eq("id", id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAccount(updated as AccountRow);
+}
+
+export async function syncAccountStatuses(): Promise<Account[]> {
+  const accounts = await fetchAccounts();
+  const passed = accounts.filter(
+    (a) =>
+      a.status === "Open" &&
+      a.propFirm != null &&
+      a.propFirm.current >= a.propFirm.target,
+  );
+  if (passed.length === 0) return accounts;
+
+  const results = await Promise.allSettled(
+    passed.map((a) => updateAccountStatus(a.id, "Closed")),
+  );
+  const byId = new Map<string, Account>();
+  for (const result of results) {
+    if (result.status === "fulfilled") {
+      byId.set(result.value.id, result.value);
+    }
+  }
+  return accounts.map((a) => byId.get(a.id) ?? a);
+}
+
+export type Phase2Input = {
+  phase: string;
+  startingBalance: number;
+  target: number;
+  maxDrawdown: number;
+  dailyDrawdown: number;
+  minTradingDays: number;
+};
+
+export async function startPhase2Account(
+  account: Account,
+  input: Phase2Input,
+): Promise<Account> {
+  await updateAccountStatus(account.id, "Closed");
+
+  return createAccount(
+    {
+      name: `${account.name} · ${input.phase}`,
+      broker: account.broker,
+      type: account.type,
+      currency: account.currency,
+      initialBalance: input.startingBalance,
+      propFirm: {
+        phase: input.phase,
+        target: input.target,
+        maxDrawdown: input.maxDrawdown,
+        dailyDrawdown: input.dailyDrawdown,
+        minTradingDays: input.minTradingDays,
+      },
+    },
+    account.market ?? "Forex",
+  );
 }
 
 export async function removeAccount(id: string) {
@@ -206,6 +351,180 @@ export async function createTrade(trade: Trade): Promise<Trade> {
   return mapTrade(inserted as TradeRow);
 }
 
+export async function seedTestTrades(account: Account): Promise<void> {
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Not logged in");
+
+  // Replace any previous test run instead of stacking another set.
+  await supabase
+    .from("trades")
+    .delete()
+    .eq("account_id", account.id)
+    .in("setup", ["Test data"]);
+
+  // Remove the earlier 16-trade test set (EURUSD / Breakout / 1% risk).
+  await supabase
+    .from("trades")
+    .delete()
+    .eq("account_id", account.id)
+    .eq("instrument", "EURUSD")
+    .eq("setup", "Breakout")
+    .eq("risk_pct", 1)
+    .eq("lot_size", 0.1)
+    .gte("date", "2026-12-07")
+    .lte("date", "2026-12-18");
+
+  const days: {
+    date: string;
+    instrument: string;
+    direction: "BUY" | "SELL";
+    entry: number;
+    exit: number;
+    stop: number;
+    take: number;
+    lot: number;
+    pnl: number;
+  }[] = [
+    {
+      date: "2026-11-25",
+      instrument: "EURUSD",
+      direction: "BUY",
+      entry: 1.1,
+      exit: 1.12,
+      stop: 1.095,
+      take: 1.12,
+      lot: 1,
+      pnl: 2000,
+    },
+    {
+      date: "2026-11-26",
+      instrument: "GBPUSD",
+      direction: "BUY",
+      entry: 1.27,
+      exit: 1.265,
+      stop: 1.265,
+      take: 1.29,
+      lot: 1,
+      pnl: -500,
+    },
+    {
+      date: "2026-11-27",
+      instrument: "USDJPY",
+      direction: "SELL",
+      entry: 157,
+      exit: 155,
+      stop: 157.5,
+      take: 155,
+      lot: 1,
+      pnl: 2000,
+    },
+    {
+      date: "2026-11-30",
+      instrument: "USDCHF",
+      direction: "SELL",
+      entry: 0.88,
+      exit: 0.885,
+      stop: 0.885,
+      take: 0.86,
+      lot: 1,
+      pnl: -500,
+    },
+    {
+      date: "2026-12-01",
+      instrument: "AUDUSD",
+      direction: "BUY",
+      entry: 0.65,
+      exit: 0.67,
+      stop: 0.645,
+      take: 0.67,
+      lot: 1,
+      pnl: 2000,
+    },
+    {
+      date: "2026-12-02",
+      instrument: "USDCAD",
+      direction: "BUY",
+      entry: 1.36,
+      exit: 1.38,
+      stop: 1.355,
+      take: 1.38,
+      lot: 1,
+      pnl: 2000,
+    },
+    {
+      date: "2026-12-03",
+      instrument: "NZDUSD",
+      direction: "SELL",
+      entry: 0.55,
+      exit: 0.555,
+      stop: 0.555,
+      take: 0.53,
+      lot: 1,
+      pnl: -500,
+    },
+    {
+      date: "2026-12-04",
+      instrument: "EURGBP",
+      direction: "BUY",
+      entry: 0.85,
+      exit: 0.87,
+      stop: 0.845,
+      take: 0.87,
+      lot: 1,
+      pnl: 2000,
+    },
+  ];
+
+  const rows = days.map((day) => ({
+    user_id: userId,
+    account_id: account.id,
+    account_name: account.name,
+    asset_class: "Forex",
+    instrument: day.instrument,
+    direction: day.direction,
+    entry_price: day.entry,
+    exit_price: day.exit,
+    stop_loss: day.stop,
+    take_profit: day.take,
+    lot_size: day.lot,
+    risk_pct: 0.5,
+    pnl: day.pnl,
+    status: "Closed",
+    date: day.date,
+    exit_date: day.date,
+    compliant: true,
+    timeframe: "H1",
+    session: "London",
+    setup: "Test data",
+  }));
+
+  const { error } = await supabase.from("trades").insert(rows);
+  if (error) throw error;
+
+  const pnlSum = rows.reduce((sum, row) => sum + row.pnl, 0);
+  const newBalance = account.balance + pnlSum;
+  const newCurrent = Math.min(
+    100,
+    ((newBalance - account.initial) / account.initial) * 100,
+  );
+
+  const passed = !!(
+    account.propFirm && newCurrent >= account.propFirm.target
+  );
+
+  const { error: updateError } = await supabase
+    .from("accounts")
+    .update({
+      balance: newBalance,
+      equity: newBalance,
+      prop_firm: account.propFirm
+        ? { ...account.propFirm, current: newCurrent, closed: passed }
+        : { phase: "Phase 1", current: newCurrent, target: 10, closed: passed },
+    })
+    .eq("id", account.id);
+  if (updateError) throw updateError;
+}
 export async function closeTradeInDb(
   tradeId: string,
   exitPrice: number,
@@ -619,4 +938,99 @@ export async function savePlanAndDecisionToDb(
     updatedAt: data.updated_at,
     planName: data.plan_name,
   };
+}
+
+// ─────────────────────────────────────────────
+// PROFILE
+// ─────────────────────────────────────────────
+
+type ProfileRow = {
+  id: string;
+  name: string;
+  email: string | null;
+  trading_style: string | null;
+  bio: string | null;
+  created_at: string;
+};
+
+const PROFILE_COLUMNS = "id, name, email, trading_style, bio, created_at";
+
+export function mapProfile(row: ProfileRow): Profile {
+  return {
+    name: row.name || "Trader",
+    email: row.email || "",
+    tradingStyle: row.trading_style || "",
+    bio: row.bio || "",
+    createdAt: row.created_at,
+  };
+}
+
+async function currentUser(): Promise<{ id: string; email: string }> {
+  const { data, error } = await supabase.auth.getUser();
+  if (error) throw new Error(error.message);
+  if (!data.user) throw new Error("Please log in again.");
+
+  return { id: data.user.id, email: data.user.email ?? "" };
+}
+
+export async function fetchProfile(): Promise<Profile> {
+  const user = await currentUser();
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (data) return mapProfile(data as ProfileRow);
+
+  // No database profile yet: carry over whatever was saved before the
+  // profile lived in localStorage, so nothing is lost on the switch.
+  const local = getProfile();
+  const isDefault =
+    local.name === starterProfile.name &&
+    local.tradingStyle === starterProfile.tradingStyle &&
+    local.bio === starterProfile.bio;
+
+  const { data: inserted, error: insertError } = await supabase
+    .from("profiles")
+    .insert({
+      id: user.id,
+      name: isDefault ? "Trader" : local.name,
+      email: user.email,
+      trading_style: isDefault
+        ? starterProfile.tradingStyle
+        : local.tradingStyle,
+      bio: isDefault ? starterProfile.bio : local.bio,
+    })
+    .select(PROFILE_COLUMNS)
+    .single();
+
+  if (insertError) throw new Error(insertError.message);
+  return mapProfile(inserted as ProfileRow);
+}
+
+export async function saveProfileToDb(profile: Profile): Promise<Profile> {
+  const user = await currentUser();
+
+  // Email always comes from the login, never from the form, so the row cannot
+  // drift away from the address the account actually uses.
+  const { data, error } = await supabase
+    .from("profiles")
+    .upsert(
+      {
+        id: user.id,
+        name: profile.name.trim() || "Trader",
+        email: user.email,
+        trading_style: profile.tradingStyle,
+        bio: profile.bio,
+      },
+      { onConflict: "id" },
+    )
+    .select(PROFILE_COLUMNS)
+    .single();
+
+  if (error) throw new Error(error.message);
+  return mapProfile(data as ProfileRow);
 }

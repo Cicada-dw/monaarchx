@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import AppShell from "../../AppShell";
 import {
   getMarket,
@@ -12,29 +12,43 @@ import {
   type Market,
   type Trade,
 } from "../../store";
-import { calculateStats, equityCurve, maxDrawdown } from "../../stats";
+import { equityCurve } from "../../stats";
 import EquityChart from "../EquityChart";
-import { WinLossChart, MonthlyChart } from "../DashboardCharts";
 import InsightsPanel from "../InsightsPanel";
-import { fetchAccounts, fetchTrades, fetchJournal } from "../../lib/supabaseData";
+import AccountCalendar from "../AccountCalendar";
+import AccountFilter from "../AccountFilter";
+import AccountStats from "../AccountStats";
+import AccountSummary from "../AccountSummary";
+import {
+  fetchAccounts,
+  fetchTrades,
+  fetchJournal,
+  seedTestTrades,
+  startPhase2Account,
+  syncAccountStatuses,
+  updateAccountLimits,
+  type Phase2Input,
+} from "../../lib/supabaseData";
+import AccountLimitsDialog from "../AccountLimitsDialog";
+import StartPhase2Dialog from "../StartPhase2Dialog";
 
-function StatCard({
-  label,
-  value,
-  hint,
-  color = "text-white",
+function Section({
+  title,
+  children,
 }: {
-  label: string;
-  value: string;
-  hint?: string;
-  color?: string;
+  title: string;
+  children: ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">{label}</p>
-      <p className={`mt-2 text-2xl font-semibold ${color}`}>{value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
-    </div>
+    <section className="mt-8">
+      <div className="mb-4 flex items-center gap-4">
+        <h2 className="text-lg font-semibold whitespace-nowrap text-white">
+          {title}
+        </h2>
+        <div className="h-px flex-1 bg-white/10" />
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -49,6 +63,9 @@ function AccountDashboardInner() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [phase2Open, setPhase2Open] = useState(false);
+  const [seeding, setSeeding] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -61,6 +78,9 @@ function AccountDashboardInner() {
         ]);
         setAccounts(accs);
         setTrades(trds);
+        void syncAccountStatuses()
+          .then((updated) => setAccounts(updated))
+          .catch(() => {});
       } finally {
         setLoading(false);
       }
@@ -80,6 +100,42 @@ function AccountDashboardInner() {
     const ids = new Set(selectedTrades.map((t) => t.id));
     return journal.filter((e) => e.tradeId && ids.has(e.tradeId));
   }, [journal, selectedTrades]);
+
+  async function addTestTrades() {
+    if (!account) return;
+    if (
+      !window.confirm(
+        "Replace the test trades with 8 trades (1 per day, different pairs, 1:4 RR, 0.5% risk)?",
+      )
+    ) {
+      return;
+    }
+    setSeeding(true);
+    try {
+      await seedTestTrades(account);
+      setTrades(await fetchTrades());
+      setAccounts(await fetchAccounts());
+    } catch (error) {
+      window.alert(
+        `Could not add test trades: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  const router = useRouter();
+
+  async function startPhase2(input: Phase2Input) {
+    if (!account) return;
+    const created = await startPhase2Account(account, input);
+    setAccounts(await fetchAccounts());
+    setTrades(await fetchTrades());
+    setPhase2Open(false);
+    router.push(`/dashboard/${created.id}`);
+  }
 
   if (loading) {
     return (
@@ -109,19 +165,23 @@ function AccountDashboardInner() {
     new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: account.currency || "USD",
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
     }).format(n);
 
   const startingBalance = account.initial;
-  const s = calculateStats(selectedTrades);
+  const isPropFirm = /challenge|funded/i.test(account.type);
+  const phase = isPropFirm ? account.propFirm : null;
+  const phasePassed =
+    isPropFirm && phase != null && phase.current >= phase.target;
+  const dailyLossLimit =
+    phase?.dailyDrawdown != null
+      ? account.balance - (account.balance * phase.dailyDrawdown) / 100
+      : null;
   const curve = equityCurve(selectedTrades, startingBalance);
-  const drawdown = maxDrawdown(selectedTrades, startingBalance);
   const recentTrades = [...selectedTrades]
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 5);
-
-  const pnl = account.balance - account.initial;
-  const pnlPct = account.initial ? (pnl / account.initial) * 100 : 0;
-  const up = pnl >= 0;
 
   return (
     <AppShell title={account.name}>
@@ -132,116 +192,151 @@ function AccountDashboardInner() {
         ← All Accounts
       </Link>
 
-      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-400">
-        <span className="rounded-full bg-blue-400/10 px-2 py-1 text-xs font-medium text-blue-400">
-          {account.type}
-        </span>
-        <span>
-          {account.broker} · {account.number}
-        </span>
-        <span>{account.currency}</span>
-        {market && <span>· {market}</span>}
-      </div>
-
-      <div className="mt-4 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-xs text-slate-400">Balance</p>
-          <p className="mt-1 text-xl font-semibold">{money(account.balance)}</p>
-        </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-xs text-slate-400">Equity</p>
-          <p className="mt-1 text-xl font-semibold">{money(account.equity)}</p>
-        </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-xs text-slate-400">P&L</p>
-          <p
-            className={`mt-1 text-xl font-semibold ${up ? "text-emerald-400" : "text-red-400"}`}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <AccountFilter
+          accounts={accounts}
+          value={account.id}
+          onChange={(id) => router.push(`/dashboard/${id}`)}
+        />
+        {isPropFirm && (
+          <button
+            type="button"
+            onClick={() => setLimitsOpen(true)}
+            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white/50 transition-colors hover:bg-white/10 hover:text-white"
           >
-            {up ? "+" : ""}
-            {money(pnl)} ({pnlPct.toFixed(2)}%)
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard
-          label="Total Trades"
-          value={String(s.totalTrades)}
-          hint={`${s.closedTrades} closed`}
-        />
-        <StatCard
-          label="Win Rate"
-          value={`${s.winRate.toFixed(1)}%`}
-          hint="Closed trades only"
-        />
-        <StatCard
-          label="Net P&L"
-          value={`${s.netPnl >= 0 ? "+" : ""}${money(s.netPnl)}`}
-          color={s.netPnl >= 0 ? "text-emerald-400" : "text-red-400"}
-        />
-        <StatCard
-          label="Profit Factor"
-          value={s.profitFactor === null ? "—" : s.profitFactor.toFixed(2)}
-          hint="Gross profit ÷ gross loss"
-        />
-        <StatCard
-          label="Avg Risk-to-Reward"
-          value={s.avgRR === null ? "—" : `1 : ${s.avgRR.toFixed(2)}`}
-          hint="Planned, from your SL and TP"
-        />
-        <StatCard
-          label="Max Drawdown"
-          value={`${drawdown.toFixed(1)}%`}
-          hint="Largest peak-to-trough drop"
-          color="text-red-400"
-        />
-      </div>
-
-      <div className="mt-6">
-        <EquityChart data={curve} />
-      </div>
-
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        <WinLossChart trades={selectedTrades} />
-        <MonthlyChart trades={selectedTrades} />
-      </div>
-
-      <InsightsPanel trades={selectedTrades} journal={selectedJournal} />
-
-      <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900 p-5">
-        <h2 className="text-sm font-medium text-slate-300">Recent Trades</h2>
-        {recentTrades.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-500">
-            No trades for this account in the selected market yet.
-          </p>
-        ) : (
-          <div className="mt-3 space-y-2">
-            {recentTrades.map((t) => (
-              <div
-                key={t.id}
-                className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-sm"
-              >
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`rounded px-2 py-0.5 text-xs font-medium ${t.direction === "BUY" ? "bg-emerald-400/10 text-emerald-400" : "bg-red-400/10 text-red-400"}`}
-                  >
-                    {t.direction}
-                  </span>
-                  <span className="font-medium">{t.instrument}</span>
-                  <span className="text-slate-500">{t.date}</span>
-                </div>
-                <span
-                  className={`font-medium ${t.pnl === null ? "text-slate-500" : t.pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}
-                >
-                  {t.pnl === null
-                    ? "Open"
-                    : `${t.pnl >= 0 ? "+" : ""}${money(t.pnl)}`}
-                </span>
-              </div>
-            ))}
-          </div>
+            Edit limits
+          </button>
+        )}
+        {isPropFirm && (
+          <button
+            type="button"
+            onClick={addTestTrades}
+            disabled={seeding}
+            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white/50 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+          >
+            {seeding ? "Setting..." : "Set test trades"}
+          </button>
         )}
       </div>
+
+      {phasePassed && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3">
+          <div>
+            <p className="text-sm font-medium text-emerald-300">
+              {account.status === "Closed"
+                ? `${phase?.phase} passed — account closed`
+                : `${phase?.phase} passed — start Phase 2`}
+            </p>
+            <p className="text-xs text-slate-400">
+              Input Phase 2 to continue. The Phase 1 trades stay on this account.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPhase2Open(true)}
+            className="min-h-11 rounded-lg bg-blue-400 px-4 text-sm font-medium text-black hover:bg-blue-300"
+          >
+            Start Phase 2
+          </button>
+        </div>
+      )}
+
+      <Section title="Overview">
+        <AccountSummary
+          account={account}
+          trades={selectedTrades}
+          journal={journal}
+          currency={account.currency}
+          onEditLimits={() => setLimitsOpen(true)}
+        />
+
+        {limitsOpen && (
+          <AccountLimitsDialog
+            account={account}
+            onClose={() => setLimitsOpen(false)}
+            onSave={async (limits) => {
+              const updated = await updateAccountLimits(account.id, limits);
+              setAccounts((prev) =>
+                prev.map((a) => (a.id === updated.id ? updated : a)),
+              );
+              setLimitsOpen(false);
+            }}
+          />
+        )}
+
+        {phase2Open && account && (
+          <StartPhase2Dialog
+            account={account}
+            onClose={() => setPhase2Open(false)}
+            onSave={startPhase2}
+          />
+        )}
+      </Section>
+
+      <Section title="Statistics">
+        <AccountStats
+          trades={selectedTrades}
+          currency={account.currency}
+          showTitle={false}
+        />
+      </Section>
+
+      <Section title="AI Insights">
+        <InsightsPanel trades={selectedTrades} journal={selectedJournal} />
+      </Section>
+
+      <Section title="Calendar">
+        <AccountCalendar
+          trades={selectedTrades}
+          currency={account.currency}
+          showHeader={false}
+        />
+      </Section>
+
+      <Section title="Performance Chart">
+        <EquityChart
+          data={curve}
+          currentBalance={account.balance}
+          dailyLossLimit={dailyLossLimit}
+          currency={account.currency}
+        />
+      </Section>
+
+      <Section title="Recent Trades">
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+          {recentTrades.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              No trades for this account in the selected market yet.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {recentTrades.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-center justify-between rounded-lg bg-slate-950 px-3 py-2 text-sm"
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`rounded px-2 py-0.5 text-xs font-medium ${t.direction === "BUY" ? "bg-emerald-400/10 text-emerald-400" : "bg-red-400/10 text-red-400"}`}
+                    >
+                      {t.direction}
+                    </span>
+                    <span className="font-medium">{t.instrument}</span>
+                    <span className="text-slate-500">{t.date}</span>
+                  </div>
+                  <span
+                    className={`font-medium ${t.pnl === null ? "text-slate-500" : t.pnl >= 0 ? "text-emerald-400" : "text-red-400"}`}
+                  >
+                    {t.pnl === null
+                      ? "Open"
+                      : `${t.pnl >= 0 ? "+" : ""}${money(t.pnl)}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Section>
     </AppShell>
   );
 }

@@ -108,6 +108,7 @@ export default function TradesPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [market, setMarket] = useState<Market | null | undefined>(undefined);
   const [filter, setFilter] = useState<Filter>("All");
+  const [accountFilter, setAccountFilter] = useState("all");
   const [showForm, setShowForm] = useState(false);
   const [closingTrade, setClosingTrade] = useState<Trade | null>(null);
   const [selectedTrade, setSelectedTrade] = useState<Trade | null>(null);
@@ -151,6 +152,7 @@ export default function TradesPage() {
       setTrades((prev) => [created, ...prev]);
       setShowForm(false);
       setFilter("All");
+      setAccountFilter(created.accountId);
     } catch (e) {
       window.alert(`Could not save trade: ${(e as Error).message}`);
     } finally {
@@ -282,6 +284,9 @@ export default function TradesPage() {
 
   const visibleTrades = tradesForMarket(trades, market ?? null).filter(
     (trade) => {
+      if (accountFilter !== "all" && trade.accountId !== accountFilter) {
+        return false;
+      }
       if (filter === "Open") return trade.status === "Open";
       if (filter === "Closed") return trade.status === "Closed";
       if (filter === "Winning")
@@ -352,18 +357,51 @@ export default function TradesPage() {
         />
       )}
 
-      <div className="mt-6 flex flex-wrap gap-2">
-        {filters.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            aria-pressed={filter === tab}
-            onClick={() => setFilter(tab)}
-            className={`min-h-11 rounded-lg px-4 text-sm font-medium ${filter === tab ? "bg-blue-400 text-black" : "bg-slate-900 text-slate-300 hover:bg-slate-800"}`}
-          >
-            {tab}
-          </button>
-        ))}
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+          {filters.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              aria-pressed={filter === tab}
+              onClick={() => setFilter(tab)}
+              className={`min-h-9 rounded-lg px-4 text-sm font-medium transition-colors ${filter === tab ? "bg-blue-400 text-black" : "text-slate-300 hover:bg-white/10 hover:text-white"}`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2 text-sm text-slate-400">
+          Account
+          <span className="relative inline-flex">
+            <select
+              value={accountFilter}
+              onChange={(event) => setAccountFilter(event.target.value)}
+              className="min-h-11 appearance-none rounded-lg border border-white/10 bg-slate-900 py-2.5 pr-9 pl-3 text-sm text-white transition-colors hover:border-white/20 focus:border-blue-400/50 focus:outline-none"
+            >
+              <option value="all">All accounts</option>
+              {marketAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.number && account.number !== "•• 4821"
+                    ? `${account.name} (#${account.number})`
+                    : account.name}
+                </option>
+              ))}
+            </select>
+            <svg
+              className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-white/40"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </span>
+        </label>
       </div>
 
       {visibleTrades.length === 0 ? (

@@ -4,43 +4,96 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell from "../AppShell";
 import {
-  getProfile,
-  getTrades,
-  getAccounts,
-  getJournal,
-  type Profile,
-} from "../store";
+  fetchAccounts,
+  fetchJournal,
+  fetchProfile,
+  fetchTrades,
+} from "../lib/supabaseData";
+import type { Profile } from "../store";
+
+type Stats = {
+  trades: number;
+  closed: number;
+  accounts: number;
+  journal: number;
+};
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<Stats>({
     trades: 0,
     closed: 0,
     accounts: 0,
     journal: 0,
   });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    setProfile(getProfile());
-    const trades = getTrades();
-    setStats({
-      trades: trades.length,
-      closed: trades.filter((t) => t.status === "Closed").length,
-      accounts: getAccounts().length,
-      journal: getJournal().length,
-    });
+    let active = true;
+
+    async function load() {
+      try {
+        const [nextProfile, trades, accounts, journal] = await Promise.all([
+          fetchProfile(),
+          fetchTrades(),
+          fetchAccounts(),
+          fetchJournal(),
+        ]);
+
+        if (!active) return;
+
+        setProfile(nextProfile);
+        setStats({
+          trades: trades.length,
+          closed: trades.filter((trade) => trade.status === "Closed").length,
+          accounts: accounts.length,
+          journal: journal.length,
+        });
+      } catch (problem) {
+        if (active) {
+          setError(
+            problem instanceof Error
+              ? problem.message
+              : "Could not load your profile.",
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void load();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const initials = (profile?.name ?? "Trader")
     .split(" ")
-    .map((w) => w[0])
+    .map((word) => word[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
 
   return (
     <AppShell title="Profile">
-      {!profile ? (
+      {error ? (
+        <div
+          role="alert"
+          className="mt-4 rounded-xl border border-red-400/30 bg-slate-900 p-4"
+        >
+          <p className="text-sm text-red-400">{error}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-3 rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800"
+          >
+            Try again
+          </button>
+        </div>
+      ) : loading || !profile ? (
         <p className="mt-4 text-slate-400">Loading profile...</p>
       ) : (
         <>
