@@ -7,12 +7,16 @@ import {
   fetchAccounts,
   fetchJournal,
   fetchTrades,
+  saveDecisionToDb,
+  type DecisionRecord,
 } from "../../lib/supabaseData";
-import type { Account, JournalEntry, Trade } from "../../store";
+import { calculateStats } from "../../stats";
+import { getMarket, type Account, type JournalEntry, type Trade } from "../../store";
 import {
   analyzeAccount,
   analyzeAll,
   getFollowUp,
+  type CoachBaseline,
   type CoachRecommendation,
 } from "./analysis";
 import {
@@ -24,6 +28,8 @@ import {
   type DisplayRecommendation,
   type ProgressRowData,
 } from "./ui";
+import type { AIAnalysis } from "../../lib/ai/types";
+import { saveLatestAIAnalysis } from "../../lib/ai/storage";
 
 const STORAGE_KEY = "monaarchx_ai_coach_v1";
 
@@ -44,12 +50,31 @@ function CheckIcon({ className = "" }: { className?: string }) {
   );
 }
 
+function aiRecommendationId(
+  scope: "account" | "all",
+  accountId: string | null,
+  title: string,
+) {
+  const slug =
+    title
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 60) || "insight";
+
+  return `ai-${scope}-${accountId ?? "all"}-${slug}`;
+}
+
 function ScopeSelect({
   accounts,
+  totalAccounts,
   value,
   onChange,
 }: {
   accounts: Account[];
+  totalAccounts: number;
   value: string | null;
   onChange: (value: string | null) => void;
 }) {
@@ -82,7 +107,7 @@ function ScopeSelect({
     : undefined;
   const selectedLabel = selected
     ? `${selected.name} — ${selected.market ?? "Unspecified"}`
-    : `All Accounts (${accounts.length})`;
+    : `All Accounts (${totalAccounts})`;
 
   return (
     <div ref={rootRef} className="relative min-w-0">
@@ -134,7 +159,7 @@ function ScopeSelect({
               <span>All Accounts</span>
               <span className="flex items-center gap-2">
                 <span className="text-xs text-slate-500">
-                  ({accounts.length})
+                  ({totalAccounts})
                 </span>
                 {!value && <CheckIcon className="text-blue-400" />}
               </span>
@@ -182,9 +207,18 @@ export default function AICoachPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [scopeIsAll, setScopeIsAll] = useState(false);
   const [scopeReady, setScopeReady] = useState(false);
   const [store, setStore] = useState<Record<string, CoachRecommendation>>({});
   const [storeLoaded, setStoreLoaded] = useState(false);
+  const [aiResult, setAiResult] = useState<AIAnalysis | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSavingId, setAiSavingId] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<{
+    text: string;
+    tone: "success" | "error";
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -224,7 +258,12 @@ export default function AICoachPage() {
 
   useEffect(() => {
     if (loading || scopeReady) return;
-    if (accounts.length > 0) setAccountId(accounts[0].id);
+    const currentMarket = getMarket();
+    const marketAccounts = accounts.filter(
+      (account) => account.market === currentMarket,
+    );
+    setAccountId(marketAccounts[0]?.id ?? null);
+    setScopeIsAll(false);
     setScopeReady(true);
   }, [loading, accounts, scopeReady]);
 
@@ -265,19 +304,25 @@ export default function AICoachPage() {
     [accounts, trades, journal],
   );
 
-  const allAnalysis = useMemo(
-    () =>
-      accountId === null
-        ? analyzeAll(accounts, accountAnalyses, trades, journal)
-        : null,
-    [accountId, accounts, accountAnalyses, trades, journal],
+  const currentMarket = getMarket();
+  const marketAccounts = accounts.filter(
+    (account) => account.market === currentMarket,
   );
 
-  const selectedAnalysis = accountId
-    ? accountAnalyses.find((analysis) => analysis.account.id === accountId) ?? null
-    : null;
+  const selectedAnalysis =
+    accountId && !scopeIsAll
+      ? accountAnalyses.find((analysis) => analysis.account.id === accountId) ?? null
+      : null;
 
-  const current = selectedAnalysis ?? allAnalysis;
+  const allAnalysis = useMemo(
+    () =>
+      scopeIsAll
+        ? analyzeAll(accounts, accountAnalyses, trades, journal)
+        : null,
+    [scopeIsAll, accounts, accountAnalyses, trades, journal],
+  );
+
+  const current = selectedAnalysis ?? (scopeIsAll ? allAnalysis : null);
 
   const displayRecs = useMemo<DisplayRecommendation[]>(() => {
     if (!current) return [];
@@ -302,10 +347,13 @@ export default function AICoachPage() {
           rec.status !== "dismissed",
       );
     }
-    return Object.values(store).filter(
-      (rec) => rec.scope === "all" && rec.status !== "dismissed",
-    );
-  }, [store, selectedAnalysis]);
+    if (scopeIsAll) {
+      return Object.values(store).filter(
+        (rec) => rec.scope === "all" && rec.status !== "dismissed",
+      );
+    }
+    return [];
+  }, [store, selectedAnalysis, scopeIsAll]);
 
   const tradesByAccount = useMemo(() => {
     const map = new Map<string, Trade[]>();
@@ -364,7 +412,9 @@ export default function AICoachPage() {
   const clearTracking = () => {
     const scopeLabel = selectedAnalysis
       ? `for ${selectedAnalysis.account.name}`
-      : "for All Accounts";
+      : scopeIsAll
+        ? "for All Accounts"
+        : `for ${currentMarket}`;
     if (
       window.confirm(
         `Clear tracked recommendations ${scopeLabel}? This cannot be undone.`,
@@ -384,15 +434,180 @@ export default function AICoachPage() {
     }
   };
 
+  const buildAiBaseline = (): CoachBaseline => {
+    const sourceTrades =
+      scopeIsAll || !accountId
+        ? trades
+        : trades.filter((trade) => trade.accountId === accountId);
+    const stats = calculateStats(sourceTrades);
+    const closed = sourceTrades.filter(
+      (trade) => trade.status === "Closed" && trade.pnl !== null,
+    );
+    const expectancy = closed.length
+      ? closed.reduce((sum, trade) => sum + (trade.pnl ?? 0), 0) / closed.length
+      : 0;
+
+    return {
+      trades: closed.length,
+      winRate: stats.winRate,
+      expectancy,
+      profitFactor: stats.profitFactor,
+    };
+  };
+
+  const buildAiRecommendation = (
+    insight: AIAnalysis["insights"][number],
+  ): CoachRecommendation => {
+    const scope: CoachRecommendation["scope"] = scopeIsAll ? "all" : "account";
+    const id = aiRecommendationId(
+      scope,
+      scope === "account" ? accountId : null,
+      insight.title,
+    );
+
+    return {
+      id,
+      scope,
+      accountId: scope === "account" ? accountId : null,
+      category: "recommendation",
+      severity: insight.severity,
+      title: insight.title,
+      detail: insight.detail,
+      evidence: insight.evidence,
+      expectedImpact:
+        insight.action ?? "Review the evidence, then track the outcome.",
+      baseline: buildAiBaseline(),
+      createdAt: new Date().toISOString(),
+      status: "tracked",
+    };
+  };
+
+  const handleSaveAiInsight = async (
+    insight: AIAnalysis["insights"][number],
+  ) => {
+    if (!currentMarket) {
+      setAiNotice({
+        text: "Select a market before saving a recommendation.",
+        tone: "error",
+      });
+      return;
+    }
+
+    if (!scopeIsAll && !accountId) {
+      setAiNotice({
+        text: "Select an account before saving a recommendation.",
+        tone: "error",
+      });
+      return;
+    }
+
+    const rec = buildAiRecommendation(insight);
+
+    if (store[rec.id]) {
+      setAiNotice({
+        text: `“${rec.title}” is already saved.`,
+        tone: "success",
+      });
+      return;
+    }
+
+    setAiSavingId(rec.id);
+    setAiNotice(null);
+
+    try {
+      const decision: DecisionRecord = {
+        id: rec.id,
+        title: rec.title,
+        status: "accepted",
+        decidedAt: new Date().toISOString().slice(0, 10),
+      };
+
+      await saveDecisionToDb(currentMarket, decision);
+
+      setStore((previous) => ({ ...previous, [rec.id]: rec }));
+      setAiNotice({
+        text: `Saved “${rec.title}” to recommendations. It will appear in Progress.`,
+        tone: "success",
+      });
+    } catch (problem) {
+      setAiNotice({
+        text: `Could not save: ${
+          problem instanceof Error ? problem.message : "unknown error"
+        }`,
+        tone: "error",
+      });
+    } finally {
+      setAiSavingId(null);
+    }
+  };
+
+async function runAiAnalysis() {
+    setAiLoading(true);
+    setAiError(null);
+    setAiResult(null);
+    setAiNotice(null);
+
+    try {
+      const response = await fetch("/api/ai/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: scopeIsAll ? "all" : "account",
+          accountId: scopeIsAll ? null : accountId,
+          market: currentMarket,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | AIAnalysis
+        | { error?: string }
+        | null;
+
+      if (!response.ok) {
+        throw new Error(
+          payload && "error" in payload
+            ? payload.error
+            : `AI request failed (${response.status}).`,
+        );
+      }
+
+      setAiResult(payload as AIAnalysis);
+      saveLatestAIAnalysis({
+        analysis: payload as AIAnalysis,
+        scope: scopeIsAll ? "all" : "account",
+        accountId: scopeIsAll ? null : accountId,
+        market: currentMarket,
+        savedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      setAiError(
+        error instanceof Error ? error.message : "Could not run AI analysis.",
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
   return (
     <AppShell title="AI Trading Coach">
       <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-3xl text-sm text-slate-400">
           Account-specific analysis with an all-accounts view. Rule-based checks
-          on closed trades and journal entries; no live AI model is connected yet.
+          on closed trades and journal entries, plus optional Gemini/Groq
+          analysis when a provider is configured.
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="blue">Rule-based v1</Badge>
+          <Badge tone="blue">
+            {aiResult ? `${aiResult.provider} AI` : "Rule-based + AI"}
+          </Badge>
+          <button
+            type="button"
+            onClick={() => void runAiAnalysis()}
+            disabled={aiLoading || loading}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-xs font-medium text-blue-200 transition-colors hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {aiLoading ? "Analyzing..." : "Analyze with AI"}
+          </button>
           <button
             type="button"
             onClick={() => setReloadKey((key) => key + 1)}
@@ -421,6 +636,128 @@ export default function AICoachPage() {
           </Link>
         </div>
       </div>
+
+      {aiError && !loading && !error ? (
+        <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+          <p className="text-sm font-medium text-amber-200">AI analysis failed</p>
+          <p className="mt-1 text-xs text-amber-200/70">{aiError}</p>
+        </div>
+      ) : null}
+
+      {aiNotice ? (
+        <div
+          className={`mt-4 rounded-xl border p-4 ${
+            aiNotice.tone === "error"
+              ? "border-red-500/30 bg-red-500/10"
+              : "border-emerald-500/30 bg-emerald-500/10"
+          }`}
+        >
+          <p
+            className={`text-sm font-medium ${
+              aiNotice.tone === "error" ? "text-red-200" : "text-emerald-200"
+            }`}
+          >
+            {aiNotice.tone === "error" ? "Save failed" : "Saved"}
+          </p>
+          <p
+            className={`mt-1 text-xs ${
+              aiNotice.tone === "error"
+                ? "text-red-200/70"
+                : "text-emerald-200/70"
+            }`}
+          >
+            {aiNotice.text}
+          </p>
+        </div>
+      ) : null}
+
+      {aiResult && !loading ? (
+        <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-blue-200">
+              AI analysis · {aiResult.provider}/{aiResult.model}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setAiResult(null);
+                setAiNotice(null);
+              }}
+              className="text-xs text-slate-400 hover:text-white"
+            >
+              Clear
+            </button>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-slate-200">
+            {aiResult.summary}
+          </p>
+          {aiResult.insights.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {aiResult.insights.map((insight) => {
+                const recId = aiRecommendationId(
+                  scopeIsAll ? "all" : "account",
+                  scopeIsAll ? null : accountId,
+                  insight.title,
+                );
+                const saved = store[recId];
+                const saving = aiSavingId === recId;
+
+                return (
+                  <li
+                    key={recId}
+                    className="rounded-lg border border-slate-800 bg-slate-900/60 p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={
+                          insight.severity === "good"
+                            ? "rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-300"
+                            : insight.severity === "bad"
+                              ? "rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-red-300"
+                              : "rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-300"
+                        }
+                      >
+                        {insight.severity}
+                      </span>
+                      <span className="text-sm font-medium text-slate-100">
+                        {insight.title}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                      {insight.detail}
+                    </p>
+                    {insight.action ? (
+                      <p className="mt-1 text-xs text-blue-200/80">
+                        Action: {insight.action}
+                      </p>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {saved ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300">
+                          <CheckIcon className="h-3 w-3" />
+                          {saved.status === "applied" ? "Applied" : "Saved"}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveAiInsight(insight)}
+                          disabled={saving}
+                          className="inline-flex items-center rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 py-1 text-[11px] font-medium text-blue-200 transition-colors hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {saving ? "Saving..." : "Save recommendation"}
+                        </button>
+                      )}
+                      <span className="text-[11px] text-slate-500">
+                        Appears in Progress after saving.
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? (
         <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
@@ -461,23 +798,52 @@ export default function AICoachPage() {
         </div>
       ) : (
         <>
-          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-wider text-slate-500">
-                Scope
-              </p>
-              <ScopeSelect
-                accounts={accounts}
-                value={accountId}
-                onChange={setAccountId}
-              />
-            </div>
-            <p className="text-xs text-slate-500">
-              {selectedAnalysis
-                ? `Account-specific: ${selectedAnalysis.account.name}`
-                : "General insights across every account"}
-          </p>
-        </div>
+          {marketAccounts.length === 0 && !scopeIsAll ? (
+                    <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+                      <p className="text-sm font-medium text-amber-200">
+                        No accounts in {currentMarket}
+                      </p>
+                      <p className="mt-1 text-xs text-amber-200/70">
+                        The AI Trading Coach is scoped to this market. Choose All
+                        Accounts to review every market, or add an account in{" "}
+                        {currentMarket}.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setScopeIsAll(true)}
+                        className="mt-3 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-500/20"
+                      >
+                        View all accounts
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[11px] uppercase tracking-wider text-slate-500">
+                          Scope
+                        </p>
+                        <ScopeSelect
+                          accounts={accounts}
+                          totalAccounts={accounts.length}
+                          value={scopeIsAll ? null : accountId}
+                          onChange={(id) => {
+                            if (id === null) {
+                              setScopeIsAll(true);
+                              setAccountId(null);
+                            } else {
+                              setScopeIsAll(false);
+                              setAccountId(id);
+                            }
+                          }}
+                        />
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {selectedAnalysis
+                          ? `Account-specific: ${selectedAnalysis.account.name}`
+                          : "General insights across every account"}
+                      </p>
+                    </div>
+                  )}
 
         {selectedAnalysis ? (
             <AccountView

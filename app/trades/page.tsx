@@ -11,12 +11,17 @@ import {
   type Market,
   type Trade,
 } from "../store";
-import TradeForm from "./TradeForm";
 import CloseTradeForm from "./CloseTradeForm";
 import TradeDetailsModal from "./TradeDetailsModal";
+import FilterSelect from "../components/FilterSelect";
+import {
+  averageWinLoss,
+  calculateStats,
+  expectancy,
+  tradingBehaviour,
+} from "../stats";
 import {
   closeTradeInDb,
-  createTrade,
   fetchAccounts,
   fetchTrades,
   removeTrade,
@@ -24,8 +29,8 @@ import {
   uploadScreenshotIfNeeded,
 } from "../lib/supabaseData";
 
-type Filter = "All" | "Open" | "Closed" | "Winning" | "Losing";
-const filters: Filter[] = ["All", "Open", "Closed", "Winning", "Losing"];
+type Filter = "All" | "Open" | "Closed" | "Analysis";
+const filters: Filter[] = ["All", "Open", "Closed", "Analysis"];
 
 function money(amount: number, currency = "USD") {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(
@@ -103,13 +108,134 @@ function TradeActions({
   );
 }
 
+function AnalysisPanel({
+  trades,
+  currencyOf,
+}: {
+  trades: Trade[];
+  currencyOf: (trade: Trade) => string;
+}) {
+  const stats = calculateStats(trades);
+  const { avgWin, avgLoss } = averageWinLoss(trades);
+  const expectancyValue = expectancy(trades);
+  const behaviour = tradingBehaviour(trades);
+  const closed = trades.filter(
+    (trade) => trade.status === "Closed" && trade.pnl !== null,
+  );
+  const currency = trades.length ? currencyOf(trades[0]) : "USD";
+
+  return (
+    <div className="mt-6 space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <p className="text-xs text-slate-500">Closed trades</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums">
+            {stats.closedTrades}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <p className="text-xs text-slate-500">Win rate</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums">
+            {stats.winRate.toFixed(1)}%
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <p className="text-xs text-slate-500">Net P&L</p>
+          <p
+            className={`mt-1 text-2xl font-semibold tabular-nums ${
+              stats.netPnl >= 0 ? "text-emerald-400" : "text-red-400"
+            }`}
+          >
+            {stats.netPnl >= 0 ? "+" : "-"}{money(Math.abs(stats.netPnl), currency)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <p className="text-xs text-slate-500">Profit factor</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums">
+            {stats.profitFactor ? stats.profitFactor.toFixed(2) : "—"}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <h2 className="text-base font-semibold">Average results</h2>
+          <div className="mt-3 grid gap-3 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Average win</span>
+              <span className="tabular-nums text-emerald-400">
+                {avgWin === null ? "—" : `+${money(avgWin, currency)}`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Average loss</span>
+              <span className="tabular-nums text-red-400">
+                {avgLoss === null ? "—" : `-${money(avgLoss, currency)}`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Expectancy per trade</span>
+              <span className="tabular-nums">
+                {expectancyValue === null
+                  ? "—"
+                  : `${expectancyValue >= 0 ? "+" : "-"}${money(
+                      Math.abs(expectancyValue),
+                      currency,
+                    )}`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Average RR</span>
+              <span className="tabular-nums">
+                {stats.avgRR ? stats.avgRR.toFixed(2) : "—"}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+          <h2 className="text-base font-semibold">Behaviour</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-lg bg-slate-950/40 p-3">
+              <p className="text-xs text-slate-500">Revenge trades</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums">
+                {behaviour.revengeCount}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-950/40 p-3">
+              <p className="text-xs text-slate-500">Most trades in a day</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums">
+                {behaviour.maxPerDay}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-950/40 p-3">
+              <p className="text-xs text-slate-500">Trades per active day</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums">
+                {behaviour.avgPerDay.toFixed(1)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-950/40 p-3">
+              <p className="text-xs text-slate-500">Trades flagged broken</p>
+              <p className="mt-1 text-xl font-semibold tabular-nums">
+                {behaviour.broken}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">
+            {closed.length} closed trades across {trades.length} recorded trades.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function TradesPage() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [market, setMarket] = useState<Market | null | undefined>(undefined);
   const [filter, setFilter] = useState<Filter>("All");
   const [accountFilter, setAccountFilter] = useState("all");
-  const [showForm, setShowForm] = useState(false);
   const [closingTrade, setClosingTrade] = useState<Trade | null>(null);
   const [selectedTrade, setSelectedTrade] = useState<Trade | null>(null);
   const [loading, setLoading] = useState(true);
@@ -133,32 +259,6 @@ export default function TradesPage() {
     }
     load();
   }, []);
-
-  async function handleSaveTrade(newTrade: Trade) {
-    setSaving(true);
-    try {
-      let beforePath: string | undefined;
-      if (newTrade.screenshots?.before) {
-        beforePath = await uploadScreenshotIfNeeded(
-          newTrade.screenshots.before,
-          `trades/${newTrade.id}/before`,
-        );
-      }
-      const toSave: Trade = {
-        ...newTrade,
-        screenshots: beforePath ? { before: beforePath } : newTrade.screenshots,
-      };
-      const created = await createTrade(toSave);
-      setTrades((prev) => [created, ...prev]);
-      setShowForm(false);
-      setFilter("All");
-      setAccountFilter(created.accountId);
-    } catch (e) {
-      window.alert(`Could not save trade: ${(e as Error).message}`);
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function handleCloseSave(
     exitPrice: number,
@@ -289,10 +389,7 @@ export default function TradesPage() {
       }
       if (filter === "Open") return trade.status === "Open";
       if (filter === "Closed") return trade.status === "Closed";
-      if (filter === "Winning")
-        return trade.status === "Closed" && (trade.pnl ?? 0) > 0;
-      if (filter === "Losing")
-        return trade.status === "Closed" && (trade.pnl ?? 0) < 0;
+      if (filter === "Analysis") return true;
       return true;
     },
   );
@@ -338,73 +435,57 @@ export default function TradesPage() {
         <p className="text-sm text-slate-400 sm:text-base">
           {market} trades across your accounts.
         </p>
-        <button
-          type="button"
-          onClick={() => setShowForm((open) => !open)}
-          disabled={saving}
-          className="min-h-11 w-full shrink-0 rounded-lg bg-blue-400 px-4 py-2 text-sm font-medium text-black hover:bg-blue-300 disabled:opacity-50 sm:w-auto"
+        <Link
+          href="/trades/new"
+          className="min-h-11 w-full shrink-0 rounded-lg bg-blue-400 px-4 py-2 text-center text-sm font-medium text-black hover:bg-blue-300 sm:w-auto"
         >
-          {showForm ? "Cancel" : "+ Record Trade"}
-        </button>
+          + Record Trade
+        </Link>
       </div>
 
-      {showForm && (
-        <TradeForm
-          market={market}
-          accounts={marketAccounts}
-          onSave={handleSaveTrade}
-          onClose={() => setShowForm(false)}
-        />
-      )}
-
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+        <div className="mx-segmented" role="group" aria-label="Trade status">
           {filters.map((tab) => (
             <button
               key={tab}
               type="button"
               aria-pressed={filter === tab}
               onClick={() => setFilter(tab)}
-              className={`min-h-9 rounded-lg px-4 text-sm font-medium transition-colors ${filter === tab ? "bg-blue-400 text-black" : "text-slate-300 hover:bg-white/10 hover:text-white"}`}
             >
               {tab}
             </button>
           ))}
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-slate-400">
-          Account
-          <span className="relative inline-flex">
-            <select
-              value={accountFilter}
-              onChange={(event) => setAccountFilter(event.target.value)}
-              className="min-h-11 appearance-none rounded-lg border border-white/10 bg-slate-900 py-2.5 pr-9 pl-3 text-sm text-white transition-colors hover:border-white/20 focus:border-blue-400/50 focus:outline-none"
-            >
-              <option value="all">All accounts</option>
-              {marketAccounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.number && account.number !== "•• 4821"
-                    ? `${account.name} (#${account.number})`
-                    : account.name}
-                </option>
-              ))}
-            </select>
-            <svg
-              className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-white/40"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </span>
-        </label>
+        <FilterSelect
+          ariaLabel="Account"
+          value={accountFilter}
+          onChange={setAccountFilter}
+          className="w-full sm:w-64"
+          options={[
+            { value: "all", label: "All accounts" },
+            ...marketAccounts.map((account) => ({
+              value: account.id,
+              label: account.name,
+              meta: [
+                account.broker || "MT5",
+                account.number,
+                account.type,
+                account.status,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            })),
+          ]}
+        />
       </div>
 
-      {visibleTrades.length === 0 ? (
+      {filter === "Analysis" ? (
+        <AnalysisPanel
+          trades={tradesForMarket(trades, market)}
+          currencyOf={currencyFor}
+        />
+      ) : visibleTrades.length === 0 ? (
         <div className="mt-6 rounded-xl border border-dashed border-slate-700 p-8 text-center">
           <p className="text-sm text-slate-400">
             No {market} trades match this filter.

@@ -1,4 +1,8 @@
 import { supabase } from "./supabase";
+import type {
+  BacktestSession,
+  BacktestTrade,
+} from "../backtesting/types";
 import {
   starterPlanForMarket,
   getProfile,
@@ -30,6 +34,9 @@ type AccountRow = {
     dailyDrawdown?: number;
     minTradingDays?: number;
     closed?: boolean;
+    instantFunded?: boolean;
+    consistencyRule?: number | string | null;
+    result?: string | null;
   } | null;
   status?: "Open" | "Closed";
 };
@@ -56,6 +63,9 @@ type TradeRow = {
   session: string | null;
   setup: string | null;
   screenshots: { before?: string; during?: string; after?: string } | null;
+  psychology: string | null;
+  mistakes: string | null;
+  explanation: string | null;
 };
 
 export function mapAccount(row: AccountRow): Account {
@@ -93,6 +103,17 @@ export function mapAccount(row: AccountRow): Account {
             row.prop_firm.minTradingDays != null
               ? Number(row.prop_firm.minTradingDays)
               : undefined,
+          instantFunded: row.prop_firm.instantFunded === true,
+          consistencyRule:
+            row.prop_firm.consistencyRule != null
+              ? Number(row.prop_firm.consistencyRule)
+              : undefined,
+          result:
+            row.prop_firm.result === "Passed" ||
+            row.prop_firm.result === "Failed" ||
+            row.prop_firm.result === "Funded"
+              ? row.prop_firm.result
+              : undefined,
         }
       : null,
   };
@@ -121,6 +142,9 @@ export function mapTrade(row: TradeRow): Trade {
     session: row.session || undefined,
     setup: row.setup || undefined,
     screenshots: row.screenshots || undefined,
+    psychology: row.psychology ?? undefined,
+    mistakes: row.mistakes ?? undefined,
+    explanation: row.explanation ?? undefined,
   };
 }
 
@@ -131,6 +155,414 @@ export async function fetchAccounts(): Promise<Account[]> {
     .order("created_at", { ascending: false });
   if (error) throw error;
   return ((data || []) as AccountRow[]).map(mapAccount);
+}
+
+export type PayoutStatus = "Pending" | "Approved" | "Rejected" | "Paid";
+
+export type Payout = {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountType: string;
+  payoutType: string | null;
+  notes: string | null;
+  amount: number;
+  currency: string;
+  dateRequested: string;
+  dateReceived: string | null;
+  status: PayoutStatus;
+  reference: string | null;
+};
+
+export async function fetchPayouts(): Promise<Payout[]> {
+  const { data, error } = await supabase
+    .from("payouts")
+    .select("*")
+    .order("date_requested", { ascending: false });
+
+  if (error) throw error;
+
+  return ((data || []) as any[]).map((row) => ({
+    id: row.id,
+    accountId: row.account_id,
+    accountName: row.account_name,
+    accountType: row.account_type,
+    payoutType: row.payout_type ?? null,
+    notes: row.notes ?? null,
+    amount: Number(row.amount),
+    currency: row.currency || "USD",
+    dateRequested: row.date_requested,
+    dateReceived: row.date_received ?? null,
+    status: row.status as PayoutStatus,
+    reference: row.reference ?? null,
+  }));
+}
+
+async function adjustAccountBalance(
+  accountId: string,
+  amount: number,
+  sign: 1 | -1,
+) {
+  const { data: row, error } = await supabase
+    .from("accounts")
+    .select("balance, equity")
+    .eq("id", accountId)
+    .single();
+
+  if (error) throw error;
+
+  const balance = Number(row.balance) + sign * amount;
+  const equity = Number(row.equity) + sign * amount;
+
+  const { error: updateError } = await supabase
+    .from("accounts")
+    .update({ balance, equity })
+    .eq("id", accountId);
+
+  if (updateError) throw updateError;
+}
+
+export async function createPayout(input: {
+  accountId: string;
+  accountName: string;
+  accountType: string;
+  payoutType: string;
+  notes: string | null;
+  amount: number;
+  currency: string;
+  dateRequested: string;
+  dateReceived: string | null;
+  status: PayoutStatus;
+  reference: string | null;
+}): Promise<Payout> {
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Not logged in");
+
+  if (input.status === "Paid") {
+    const { data: accountRow, error: accountError } = await supabase
+      .from("accounts")
+      .select("balance")
+      .eq("id", input.accountId)
+      .single();
+
+    if (accountError) throw accountError;
+
+    if (Number(accountRow.balance) + 1e-9 < input.amount) {
+      throw new Error("Payout exceeds the account's current balance.");
+    }
+  }
+
+  const { data: inserted, error } = await supabase
+    .from("payouts")
+    .insert({
+      user_id: userId,
+      account_id: input.accountId,
+      account_name: input.accountName,
+      account_type: input.accountType,
+      payout_type: input.payoutType,
+      notes: input.notes,
+      amount: input.amount,
+      currency: input.currency,
+      date_requested: input.dateRequested,
+      date_received: input.dateReceived,
+      status: input.status,
+      reference: input.reference,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+
+  if (input.status === "Paid") {
+    await adjustAccountBalance(input.accountId, input.amount, -1);
+  }
+
+  return {
+    id: inserted.id,
+    accountId: inserted.account_id,
+    accountName: inserted.account_name,
+    accountType: inserted.account_type,
+    payoutType: inserted.payout_type ?? null,
+    notes: inserted.notes ?? null,
+    amount: Number(inserted.amount),
+    currency: inserted.currency || "USD",
+    dateRequested: inserted.date_requested,
+    dateReceived: inserted.date_received ?? null,
+    status: inserted.status as PayoutStatus,
+    reference: inserted.reference ?? null,
+  };
+}
+
+export async function updatePayoutPaid(id: string) {
+  const { data: payout, error } = await supabase
+    .from("payouts")
+    .select("*")
+    .eq("id", id)
+    .single();
+
+  if (error) throw error;
+  if (!payout) throw new Error("Payout not found.");
+  if (payout.status === "Paid") return null;
+
+  const { data: accountRow, error: accountError } = await supabase
+    .from("accounts")
+    .select("balance")
+    .eq("id", payout.account_id)
+    .single();
+
+  if (accountError) throw accountError;
+
+  if (Number(accountRow.balance) + 1e-9 < Number(payout.amount)) {
+    throw new Error("Payout exceeds the account's current balance.");
+  }
+
+  const { data: updated, error: updateError } = await supabase
+    .from("payouts")
+    .update({
+      status: "Paid",
+      date_received: new Date().toISOString().slice(0, 10),
+    })
+    .eq("id", id)
+    .select()
+    .single();
+
+  if (updateError) throw updateError;
+
+  await adjustAccountBalance(
+    payout.account_id,
+    Number(payout.amount),
+    -1,
+  );
+
+  return {
+    id: updated.id,
+    accountId: updated.account_id,
+    accountName: updated.account_name,
+    accountType: updated.account_type,
+    payoutType: updated.payout_type ?? null,
+    notes: updated.notes ?? null,
+    amount: Number(updated.amount),
+    currency: updated.currency || "USD",
+    dateRequested: updated.date_requested,
+    dateReceived: updated.date_received ?? null,
+    status: updated.status as PayoutStatus,
+    reference: updated.reference ?? null,
+  };
+}
+
+export async function deletePayout(id: string) {
+  const { data: payout, error } = await supabase
+    .from("payouts")
+    .select("*")
+    .eq("id", id)
+    .single();
+
+  if (error) throw error;
+
+  if (payout?.status === "Paid") {
+    await adjustAccountBalance(payout.account_id, Number(payout.amount), 1);
+  }
+
+  const { error: deleteError } = await supabase
+    .from("payouts")
+    .delete()
+    .eq("id", id);
+
+  if (deleteError) throw deleteError;
+}
+
+export type BacktestSessionInput = {
+  name: string;
+  strategy: string;
+  instrument: string;
+  timeframe: string;
+  startDate: string | null;
+  endDate: string | null;
+  model: string;
+  plannedTrades: number;
+  notes: string | null;
+};
+
+export type BacktestTradeInput = {
+  sessionId: string;
+  instrument: string;
+  direction: "Buy" | "Sell";
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  exitPrice: number;
+  riskReward: number;
+  pnlR: number;
+  outcome: "Win" | "Loss" | "Break Even";
+  reason: string | null;
+  modelFollowed: boolean;
+  entryScreenshot: string | null;
+  exitScreenshot: string | null;
+  tradedAt: string;
+};
+
+function mapBacktestSession(row: any): BacktestSession {
+  return {
+    id: row.id,
+    name: row.name,
+    strategy: row.strategy,
+    instrument: row.instrument,
+    timeframe: row.timeframe,
+    startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null,
+    model: row.model,
+    plannedTrades: Number(row.planned_trades ?? 0),
+    notes: row.notes ?? null,
+    reviewWorked: row.review_worked ?? null,
+    reviewFailed: row.review_failed ?? null,
+    reviewBest: row.review_best ?? null,
+    reviewPatterns: row.review_patterns ?? null,
+    reviewImprovements: row.review_improvements ?? null,
+    createdAt: row.created_at,
+  };
+}
+
+function mapBacktestTrade(row: any): BacktestTrade {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    instrument: row.instrument,
+    direction: row.direction as "Buy" | "Sell",
+    entryPrice: Number(row.entry_price),
+    stopLoss: Number(row.stop_loss),
+    takeProfit: Number(row.take_profit),
+    exitPrice: Number(row.exit_price),
+    riskReward: Number(row.risk_reward),
+    pnlR: Number(row.pnl_r),
+    outcome: row.outcome as "Win" | "Loss" | "Break Even",
+    reason: row.reason ?? null,
+    modelFollowed: Boolean(row.model_followed),
+    entryScreenshot: row.entry_screenshot ?? null,
+    exitScreenshot: row.exit_screenshot ?? null,
+    tradedAt: row.traded_at,
+  };
+}
+
+export async function fetchBacktestSessions(): Promise<BacktestSession[]> {
+  const { data, error } = await supabase
+    .from("backtest_sessions")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return ((data || []) as any[]).map(mapBacktestSession);
+}
+
+export async function fetchBacktestTrades(
+  sessionId: string,
+): Promise<BacktestTrade[]> {
+  const { data, error } = await supabase
+    .from("backtest_trades")
+    .select("*")
+    .eq("session_id", sessionId)
+    .order("traded_at", { ascending: true });
+
+  if (error) throw error;
+  return ((data || []) as any[]).map(mapBacktestTrade);
+}
+
+export async function createBacktestSession(
+  input: BacktestSessionInput,
+): Promise<BacktestSession> {
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Not logged in");
+
+  const { data, error } = await supabase
+    .from("backtest_sessions")
+    .insert({
+      user_id: userId,
+      name: input.name,
+      strategy: input.strategy,
+      instrument: input.instrument,
+      timeframe: input.timeframe,
+      start_date: input.startDate,
+      end_date: input.endDate,
+      model: input.model,
+      planned_trades: input.plannedTrades,
+      notes: input.notes,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return mapBacktestSession(data);
+}
+
+export async function updateBacktestSessionReview(
+  id: string,
+  review: {
+    worked: string | null;
+    failed: string | null;
+    best: string | null;
+    patterns: string | null;
+    improvements: string | null;
+  },
+) {
+  const { data, error } = await supabase
+    .from("backtest_sessions")
+    .update({
+      review_worked: review.worked,
+      review_failed: review.failed,
+      review_best: review.best,
+      review_patterns: review.patterns,
+      review_improvements: review.improvements,
+    })
+    .eq("id", id)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return mapBacktestSession(data);
+}
+
+export async function createBacktestTrade(
+  input: BacktestTradeInput,
+): Promise<BacktestTrade> {
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Not logged in");
+
+  const { data, error } = await supabase
+    .from("backtest_trades")
+    .insert({
+      user_id: userId,
+      session_id: input.sessionId,
+      instrument: input.instrument,
+      direction: input.direction,
+      entry_price: input.entryPrice,
+      stop_loss: input.stopLoss,
+      take_profit: input.takeProfit,
+      exit_price: input.exitPrice,
+      risk_reward: input.riskReward,
+      pnl_r: input.pnlR,
+      outcome: input.outcome,
+      reason: input.reason,
+      model_followed: input.modelFollowed,
+      entry_screenshot: input.entryScreenshot,
+      exit_screenshot: input.exitScreenshot,
+      traded_at: input.tradedAt,
+    })
+    .select()
+    .single();
+
+  if (error) throw error;
+  return mapBacktestTrade(data);
+}
+
+export async function deleteBacktestTrade(id: string) {
+  const { error } = await supabase
+    .from("backtest_trades")
+    .delete()
+    .eq("id", id);
+
+  if (error) throw error;
 }
 
 export async function fetchTrades(): Promise<Trade[]> {
@@ -150,12 +582,15 @@ export async function createAccount(
     type: string;
     currency: string;
     initialBalance: number;
+    currentBalance?: number;
     propFirm: {
       phase: string;
       target: number;
       maxDrawdown: number;
       dailyDrawdown: number;
       minTradingDays: number;
+      instantFunded?: boolean;
+      consistencyRule?: number;
     } | null;
   },
   market: Market,
@@ -164,27 +599,34 @@ export async function createAccount(
   const userId = userData.user?.id;
   if (!userId) throw new Error("Not logged in");
 
+  const safePropFirm =
+    market === "Synthetic Indices" ? null : data.propFirm;
+  const accountType =
+    market === "Synthetic Indices" && !safePropFirm ? "Demo" : data.type;
+
   const { data: inserted, error } = await supabase
     .from("accounts")
     .insert({
       user_id: userId,
       name: data.name,
-      type: data.type,
+      type: accountType,
       broker: data.broker,
       market,
       currency: data.currency,
       number: data.number?.trim() || "•• " + Math.floor(1000 + Math.random() * 9000),
-      balance: data.initialBalance,
-      equity: data.initialBalance,
+      balance: data.currentBalance ?? data.initialBalance,
+      equity: data.currentBalance ?? data.initialBalance,
       initial: data.initialBalance,
-      prop_firm: data.propFirm
+      prop_firm: safePropFirm
         ? {
-            phase: data.propFirm.phase,
+            phase: safePropFirm.phase,
             current: 0,
-            target: data.propFirm.target,
-            maxDrawdown: data.propFirm.maxDrawdown,
-            dailyDrawdown: data.propFirm.dailyDrawdown,
-            minTradingDays: data.propFirm.minTradingDays,
+            target: safePropFirm.target,
+            maxDrawdown: safePropFirm.maxDrawdown,
+            dailyDrawdown: safePropFirm.dailyDrawdown,
+            minTradingDays: safePropFirm.minTradingDays,
+            instantFunded: safePropFirm.instantFunded,
+            consistencyRule: safePropFirm.consistencyRule,
             closed: false,
           }
         : null,
@@ -253,6 +695,28 @@ export async function updateAccountStatus(
   return mapAccount(updated as AccountRow);
 }
 
+export async function updateAccountPropFirm(
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<Account> {
+  const { data: currentRow, error: selectError } = await supabase
+    .from("accounts")
+    .select("prop_firm")
+    .eq("id", id)
+    .single();
+  if (selectError) throw selectError;
+
+  const existing = (currentRow?.prop_firm ?? {}) as Record<string, unknown>;
+  const { data: updated, error } = await supabase
+    .from("accounts")
+    .update({ prop_firm: { ...existing, ...patch } })
+    .eq("id", id)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAccount(updated as AccountRow);
+}
+
 export async function syncAccountStatuses(): Promise<Account[]> {
   const accounts = await fetchAccounts();
   const passed = accounts.filter(
@@ -282,6 +746,8 @@ export type Phase2Input = {
   maxDrawdown: number;
   dailyDrawdown: number;
   minTradingDays: number;
+  instantFunded?: boolean;
+  consistencyRule?: number;
 };
 
 export async function startPhase2Account(
@@ -290,11 +756,17 @@ export async function startPhase2Account(
 ): Promise<Account> {
   await updateAccountStatus(account.id, "Closed");
 
+  const nextType = /funded/i.test(input.phase)
+    ? input.instantFunded
+      ? "Instant Funded"
+      : "Funded"
+    : account.type;
+
   return createAccount(
     {
       name: `${account.name} · ${input.phase}`,
       broker: account.broker,
-      type: account.type,
+      type: nextType,
       currency: account.currency,
       initialBalance: input.startingBalance,
       propFirm: {
@@ -303,6 +775,8 @@ export async function startPhase2Account(
         maxDrawdown: input.maxDrawdown,
         dailyDrawdown: input.dailyDrawdown,
         minTradingDays: input.minTradingDays,
+        instantFunded: input.instantFunded,
+        consistencyRule: input.consistencyRule,
       },
     },
     account.market ?? "Forex",
@@ -342,6 +816,9 @@ export async function createTrade(trade: Trade): Promise<Trade> {
       timeframe: trade.timeframe || null,
       session: trade.session || null,
       setup: trade.setup || null,
+      psychology: trade.psychology || null,
+      mistakes: trade.mistakes || null,
+      explanation: trade.explanation || null,
       screenshots: trade.screenshots || null,
     })
     .select()
@@ -795,12 +1272,29 @@ export async function savePlanToDb(
 // AI DECISIONS
 // ─────────────────────────────────────────────
 
+export type RecommendationOutcome =
+  | "improved"
+  | "declined"
+  | "no_change"
+  | "insufficient_data";
+
+export type TradeOutcomeMetrics = {
+  trades: number;
+  winRate: number;
+  pnl: number;
+};
+
 export type DecisionRecord = {
   id: string;
   title: string;
   status: "accepted" | "rejected";
   decidedAt: string;
   createdVersion?: number;
+  outcome?: RecommendationOutcome | null;
+  measuredAt?: string;
+  baseline?: TradeOutcomeMetrics | null;
+  followup?: TradeOutcomeMetrics | null;
+  summary?: string;
 };
 
 export async function fetchDecisions(
@@ -821,6 +1315,25 @@ export async function fetchDecisions(
       status: row.status,
       decidedAt: row.decided_at,
       createdVersion: row.created_version ?? undefined,
+      outcome: (row.outcome as RecommendationOutcome | null) ?? null,
+      measuredAt: row.measured_at ?? undefined,
+      baseline:
+        row.baseline_trades == null
+          ? null
+          : {
+              trades: row.baseline_trades,
+              winRate: Number(row.baseline_win_rate ?? 0),
+              pnl: Number(row.baseline_pnl ?? 0),
+            },
+      followup:
+        row.followup_trades == null
+          ? null
+          : {
+              trades: row.followup_trades,
+              winRate: Number(row.followup_win_rate ?? 0),
+              pnl: Number(row.followup_pnl ?? 0),
+            },
+      summary: row.summary ?? undefined,
     };
   });
   return result;
@@ -846,6 +1359,37 @@ export async function saveDecisionToDb(
     },
     { onConflict: "user_id,market,rec_id" },
   );
+
+  if (error) throw error;
+}
+
+export async function saveRecommendationOutcome(
+  market: Market,
+  recId: string,
+  outcome: RecommendationOutcome,
+  baseline: TradeOutcomeMetrics,
+  followup: TradeOutcomeMetrics,
+  summary: string,
+) {
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) throw new Error("Not logged in");
+
+  const { error } = await supabase
+    .from("ai_decisions")
+    .update({
+      outcome,
+      measured_at: new Date().toISOString().slice(0, 10),
+      baseline_trades: baseline.trades,
+      baseline_win_rate: baseline.winRate,
+      baseline_pnl: baseline.pnl,
+      followup_trades: followup.trades,
+      followup_win_rate: followup.winRate,
+      followup_pnl: followup.pnl,
+      summary,
+    })
+    .eq("rec_id", recId)
+    .eq("market", market);
 
   if (error) throw error;
 }
@@ -951,9 +1495,14 @@ type ProfileRow = {
   trading_style: string | null;
   bio: string | null;
   created_at: string;
+  currency: string | null;
+  timezone: string | null;
+  notify_insights: boolean | null;
+  notify_trade_alerts: boolean | null;
 };
 
-const PROFILE_COLUMNS = "id, name, email, trading_style, bio, created_at";
+const PROFILE_COLUMNS =
+  "id, name, email, trading_style, bio, created_at, currency, timezone, notify_insights, notify_trade_alerts";
 
 export function mapProfile(row: ProfileRow): Profile {
   return {
@@ -962,6 +1511,10 @@ export function mapProfile(row: ProfileRow): Profile {
     tradingStyle: row.trading_style || "",
     bio: row.bio || "",
     createdAt: row.created_at,
+    currency: row.currency || "USD",
+    timezone: row.timezone || "UTC",
+    notifyInsights: row.notify_insights ?? true,
+    notifyTradeAlerts: row.notify_trade_alerts ?? true,
   };
 }
 
@@ -1003,6 +1556,10 @@ export async function fetchProfile(): Promise<Profile> {
         ? starterProfile.tradingStyle
         : local.tradingStyle,
       bio: isDefault ? starterProfile.bio : local.bio,
+      currency: "USD",
+      timezone: "UTC",
+      notify_insights: true,
+      notify_trade_alerts: true,
     })
     .select(PROFILE_COLUMNS)
     .single();
@@ -1025,6 +1582,10 @@ export async function saveProfileToDb(profile: Profile): Promise<Profile> {
         email: user.email,
         trading_style: profile.tradingStyle,
         bio: profile.bio,
+        currency: profile.currency,
+        timezone: profile.timezone,
+        notify_insights: profile.notifyInsights,
+        notify_trade_alerts: profile.notifyTradeAlerts,
       },
       { onConflict: "id" },
     )

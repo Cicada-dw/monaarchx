@@ -13,7 +13,7 @@ const instrumentPlaceholders: Record<Market, string> = {
   "Synthetic Indices": "e.g. Volatility 75",
   Cryptocurrency: "e.g. BTCUSD",
   Stocks: "e.g. AAPL",
-  "Meme Coins": "e.g. DOGEUSD",
+  "Meme coins": "e.g. high-liquidity meme token",
 };
 
 export default function TradeForm({
@@ -92,6 +92,9 @@ export default function TradeForm({
       timeframe: String(form.get("timeframe") || ""),
       session: String(form.get("session") || ""),
       setup: String(form.get("setup") || "").trim(),
+      psychology: String(form.get("psychology") || ""),
+      mistakes: String(form.get("mistakes") || "").trim() || undefined,
+      explanation: String(form.get("explanation") || "").trim() || undefined,
       screenshots: beforeScreenshot
         ? {
             before: beforeScreenshot,
@@ -277,49 +280,100 @@ export default function TradeForm({
         </select>
       </label>
 
-      <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-        <label className="block text-sm">
-          Before-entry screenshot
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(event) => handleImage(event.target.files?.[0] ?? null)}
-            className="mt-2 block w-full text-sm text-slate-400 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-400 file:px-3 file:py-2 file:text-sm file:font-medium file:text-black"
-          />
-        </label>
+      <div className="mt-6 rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <h3 className="text-sm font-medium text-slate-300">Trade notes</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Optional, but these feed the AI insights later.
+                </p>
 
-        <p className="mt-2 text-xs text-slate-500">
-          Optional. Use JPG, PNG or WebP under 700KB.
-        </p>
+                <label className="mt-3 block text-sm text-slate-300">
+                  Psychological state
+                  <select name="psychology" className={field} defaultValue="">
+                    <option value="">Select a state</option>
+                    <option value="Calm">Calm</option>
+                    <option value="Focused">Focused</option>
+                    <option value="Confident">Confident</option>
+                    <option value="Anxious">Anxious</option>
+                    <option value="Fearful">Fearful</option>
+                    <option value="Impatient">Impatient</option>
+                    <option value="Frustrated">Frustrated</option>
+                    <option value="FOMO">FOMO</option>
+                    <option value="Excited">Excited</option>
+                    <option value="Tired">Tired</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
 
-        {imageError && (
-          <p className="mt-2 text-sm text-red-400">{imageError}</p>
-        )}
+                <label className="mt-3 block text-sm text-slate-300">
+                  Mistakes made
+                  <textarea
+                    name="mistakes"
+                    rows={2}
+                    placeholder="e.g. Entered before the retest"
+                    className={field}
+                  />
+                </label>
 
-        {beforeScreenshot && (
-          <div className="mt-4">
-            <p className="mb-2 text-xs font-medium uppercase tracking-wider text-blue-400">
-              Preview
-            </p>
+                <label className="mt-3 block text-sm text-slate-300">
+                  Trade explanation
+                  <textarea
+                    name="explanation"
+                    rows={3}
+                    placeholder="Why this trade, what you were waiting for, and how the plan said to trade it."
+                    className={field}
+                  />
+                </label>
+              </div>
 
-            <img
-              src={beforeScreenshot}
-              alt="Before-entry screenshot preview"
-              className="max-h-72 w-full rounded-lg border border-slate-800 object-contain"
-            />
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <h3 className="text-sm font-semibold text-slate-200">
+                  Before-entry screenshot
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  Optional. Add an image of the chart before you entered.
+                </p>
 
-            <button
-              type="button"
-              onClick={() => setBeforeScreenshot("")}
-              className="mt-2 text-xs text-red-400 hover:text-red-300"
-            >
-              Remove screenshot
-            </button>
-          </div>
-        )}
-      </div>
+                <label className="mt-3 block text-sm text-slate-300">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => handleImage(event.target.files?.[0] ?? null)}
+                    className="mt-2 block w-full text-sm text-slate-400 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-400 file:px-3 file:py-2 file:text-sm file:font-medium file:text-black"
+                  />
+                </label>
 
-      <div className="flex gap-3">
+                <p className="mt-2 text-xs text-slate-500">
+                  Use JPG, PNG or WebP under 700KB.
+                </p>
+
+                {imageError && (
+                  <p className="mt-2 text-sm text-red-400">{imageError}</p>
+                )}
+
+                {beforeScreenshot && (
+                  <div className="mt-4">
+                    <p className="mb-2 text-xs font-medium uppercase tracking-wider text-blue-400">
+                      Preview
+                    </p>
+
+                    <img
+                      src={beforeScreenshot}
+                      alt="Before-entry screenshot preview"
+                      className="max-h-72 w-full rounded-lg border border-slate-800 object-contain"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => setBeforeScreenshot("")}
+                      className="mt-2 text-xs text-red-400 hover:text-red-300"
+                    >
+                      Remove screenshot
+                    </button>
+                  </div>
+                )}
+              </div>
+
+      <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <button
           type="submit"
           disabled={accounts.length === 0}

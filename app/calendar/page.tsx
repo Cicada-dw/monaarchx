@@ -725,6 +725,25 @@ export default function CalendarPage() {
                     </svg>
                     Download
                   </button>
+                  <Link
+                    href="/calendar/economic"
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white transition-colors hover:bg-white/10"
+                  >
+                    <svg
+                      className="h-4 w-4"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth="1.5"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"
+                      />
+                    </svg>
+                    Economic
+                  </Link>
                 </div>
               </div>
             </div>

@@ -68,7 +68,11 @@ export default function EquityChart({
                 backgroundColor: "#0f172a",
                 border: "1px solid #1e293b",
                 borderRadius: "8px",
+                color: "#e2e8f0",
               }}
+              labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
+              itemStyle={{ color: "#cbd5e1" }}
+              cursor={false}
             />
             {dailyLossLimit != null && (
               <ReferenceLine
@@ -89,6 +93,7 @@ export default function EquityChart({
               stroke="#60a5fa"
               strokeWidth={2}
               dot={false}
+              activeDot={{ r: 4, fill: "#93c5fd", stroke: "#0f172a", strokeWidth: 2 }}
             />
           </LineChart>
         </ResponsiveContainer>

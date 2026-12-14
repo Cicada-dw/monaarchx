@@ -235,7 +235,7 @@ export default function ThreeBackdrop() {
     <div
       ref={hostRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0"
+      className="pointer-events-none fixed inset-0 opacity-[0.16]"
     />
   );
 }

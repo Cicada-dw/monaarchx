@@ -153,6 +153,32 @@ export default function TradeDetailsModal({
             />
           </div>
 
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+              Trade notes
+            </h3>
+            <dl className="mt-3 space-y-3 text-sm">
+              <div>
+                <dt className="text-xs text-slate-500">
+                  Psychological state
+                </dt>
+                <dd className="mt-1 text-white">{trade.psychology || "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Mistakes made</dt>
+                <dd className="mt-1 whitespace-pre-wrap text-slate-300">
+                  {trade.mistakes || "—"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Trade explanation</dt>
+                <dd className="mt-1 whitespace-pre-wrap text-slate-300">
+                  {trade.explanation || "—"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
           <div className="mt-6 space-y-5">
             {screenshots.map((shot) => (
               <section key={shot.label}>

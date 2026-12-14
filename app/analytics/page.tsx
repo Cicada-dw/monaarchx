@@ -10,6 +10,7 @@ import {
   tradesForMarket,
   type Market,
   type Trade,
+  type TradingPlan,
 } from "../store";
 import {
   calculateStats,
@@ -45,6 +46,27 @@ function StatCard({
       {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
     </div>
   );
+}
+
+function firstNumber(value: string): number | null {
+  const match = value.match(/\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) : null;
+}
+
+function parseSessions(value: string): string[] {
+  return value
+    .split(/[,;]/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function sessionAllowed(
+  session: string | undefined,
+  sessions: string[],
+): boolean {
+  const value = (session ?? "").toLowerCase().trim();
+  if (!value) return false;
+  return sessions.some((token) => value.includes(token) || token.includes(value));
 }
 
 function BreakdownTable({
@@ -100,6 +122,7 @@ export default function AnalyticsPage() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [startingBalance, setStartingBalance] = useState(0);
   const [maxTradesLimit, setMaxTradesLimit] = useState(0);
+  const [plan, setPlan] = useState<TradingPlan | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -118,6 +141,7 @@ export default function AnalyticsPage() {
           setTrades([]);
           setStartingBalance(0);
           setMaxTradesLimit(0);
+          setPlan(null);
           return;
         }
 
@@ -145,6 +169,7 @@ export default function AnalyticsPage() {
           latestPlan?.maxTradesPerDay?.match(/\d+/)?.[0] ?? 0,
         );
 
+        setPlan(latestPlan ?? null);
         setMaxTradesLimit(limit);
       } catch (error) {
         if (!active) return;
@@ -205,6 +230,61 @@ export default function AnalyticsPage() {
     marketTrades.length > 0
       ? ((marketTrades.length - behaviour.broken) / marketTrades.length) * 100
       : null;
+
+  const closedTrades = marketTrades.filter((trade) => trade.status === "Closed");
+  const followedTrades = closedTrades.filter((trade) => trade.compliant);
+  const brokenTrades = closedTrades.filter((trade) => !trade.compliant);
+  const closedComplianceRate =
+    closedTrades.length > 0
+      ? (followedTrades.length / closedTrades.length) * 100
+      : null;
+
+  function groupResult(group: Trade[]) {
+    const wins = group.filter((trade) => (trade.pnl ?? 0) > 0).length;
+    return {
+      trades: group.length,
+      winRate: group.length > 0 ? (wins / group.length) * 100 : 0,
+      pnl: group.reduce((sum, trade) => sum + (trade.pnl ?? 0), 0),
+    };
+  }
+
+  const followedResult = groupResult(followedTrades);
+  const brokenResult = groupResult(brokenTrades);
+
+  const planSessions = parseSessions(plan?.tradingSessions ?? "");
+  const planRisk = firstNumber(plan?.riskPerTrade ?? "");
+
+  const tradeBreaches = closedTrades.flatMap((trade) => {
+    const reasons: string[] = [];
+
+    if (planSessions.length > 0 && !sessionAllowed(trade.session, planSessions)) {
+      reasons.push("outside planned sessions");
+    }
+    if (planRisk !== null && trade.riskPct > planRisk + 0.01) {
+      reasons.push(`risk ${trade.riskPct}% above ${planRisk}% plan`);
+    }
+
+    return reasons.length ? [{ trade, reasons }] : [];
+  });
+
+  const breachedIds = new Set(tradeBreaches.map((entry) => entry.trade.id));
+  const rulesConfigured = planSessions.length > 0 || planRisk !== null;
+
+  const ruleCompliance =
+    closedTrades.length > 0 && rulesConfigured
+      ? ((closedTrades.length - breachedIds.size) / closedTrades.length) * 100
+      : null;
+
+  const tradesByDate = new Map<string, number>();
+  for (const trade of closedTrades) {
+    tradesByDate.set(trade.date, (tradesByDate.get(trade.date) ?? 0) + 1);
+  }
+
+  const overtradingDays =
+    maxTradesLimit > 0
+      ? [...tradesByDate.values()].filter((count) => count > maxTradesLimit)
+          .length
+      : 0;
 
   const sections: { title: string; key: BreakdownKey }[] = [
     { title: "Performance by Pair", key: "instrument" },
@@ -334,6 +414,203 @@ export default function AnalyticsPage() {
             }
           />
         </div>
+      </div>
+
+      <div className="mt-8">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold">Model Compliance Score</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              How often your closed trades followed the model in your Trading
+              Plan.
+            </p>
+          </div>
+          <div className="text-right">
+            <p
+              className={`text-3xl font-semibold ${
+                closedComplianceRate === null
+                  ? "text-white"
+                  : closedComplianceRate >= 80
+                    ? "text-emerald-400"
+                    : "text-red-400"
+              }`}
+            >
+              {closedComplianceRate === null
+                ? "—"
+                : `${closedComplianceRate.toFixed(0)}%`}
+            </p>
+            <p className="text-xs text-slate-500">
+              {followedTrades.length} followed · {brokenTrades.length} broke the plan
+            </p>
+          </div>
+        </div>
+
+        {closedTrades.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-slate-800 bg-slate-900 p-5 text-sm text-slate-400">
+            Close some trades to score your model compliance.
+          </p>
+        ) : (
+          <>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-5">
+                <p className="text-sm text-emerald-300">Followed the model</p>
+                <p className="mt-2 text-2xl font-semibold">
+                  {followedResult.trades} trades
+                </p>
+                <p className="mt-1 text-sm text-slate-400">
+                  Win rate {followedResult.winRate.toFixed(0)}% · Net P&L{" "}
+                  {money(followedResult.pnl)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-red-400/20 bg-red-400/5 p-5">
+                <p className="text-sm text-red-300">Broke the model</p>
+                <p className="mt-2 text-2xl font-semibold">
+                  {brokenResult.trades} trades
+                </p>
+                <p className="mt-1 text-sm text-slate-400">
+                  Win rate {brokenResult.winRate.toFixed(0)}% · Net P&L{" "}
+                  {money(brokenResult.pnl)}
+                </p>
+              </div>
+            </div>
+
+            {brokenTrades.length > 0 && (
+              <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
+                <h3 className="text-sm font-medium text-slate-300">
+                  Trades that broke the model
+                </h3>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-sm">
+                    <thead className="text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="pb-2 text-left">Trade</th>
+                        <th className="pb-2 text-left">Date</th>
+                        <th className="pb-2 text-right">P&L</th>
+                        <th className="pb-2 text-left">Why it broke</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {brokenTrades
+                        .slice()
+                        .reverse()
+                        .slice(0, 10)
+                        .map((trade) => (
+                          <tr key={trade.id}>
+                            <td className="py-2 text-slate-300">
+                              {trade.instrument} {trade.direction}
+                            </td>
+                            <td className="py-2 text-slate-400">{trade.date}</td>
+                            <td
+                              className={`py-2 text-right font-medium ${
+                                (trade.pnl ?? 0) >= 0
+                                  ? "text-emerald-400"
+                                  : "text-red-400"
+                              }`}
+                            >
+                              {trade.pnl === null
+                                ? "—"
+                                : `${trade.pnl >= 0 ? "+" : ""}${money(trade.pnl)}`}
+                            </td>
+                            <td className="py-2 text-slate-400">
+                              {trade.mistakes ||
+                                trade.explanation ||
+                                "No reason recorded"}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+                {brokenTrades.length > 10 && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    Showing the 10 most recent of {brokenTrades.length}.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <p className="mt-3 text-xs text-slate-500">
+              Use this with the sample size in mind: a small run of losses is a
+              signal to review execution, not proof the model is wrong.
+            </p>
+          </>
+        )}
+      </div>
+
+      <div className="mt-8">
+        <h2 className="text-lg font-semibold">Strategy vs Rules</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Strategy compliance comes from the Followed/Broken flag. Rule
+          compliance is derived from your plan&apos;s sessions and risk limit.
+        </p>
+
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <StatCard
+            label="Strategy Compliance"
+            value={
+              closedComplianceRate === null
+                ? "—"
+                : `${closedComplianceRate.toFixed(0)}%`
+            }
+            hint={`${followedTrades.length} of ${closedTrades.length} closed trades marked followed`}
+            color={
+              closedComplianceRate === null
+                ? "text-white"
+                : closedComplianceRate >= 80
+                  ? "text-emerald-400"
+                  : "text-red-400"
+            }
+          />
+          <StatCard
+            label="Rule Compliance"
+            value={
+              ruleCompliance === null
+                ? "—"
+                : `${ruleCompliance.toFixed(0)}%`
+            }
+            hint={
+              rulesConfigured
+                ? `${breachedIds.size} trade(s) outside sessions or over plan risk`
+                : "Set sessions or risk per trade in your Trading Plan"
+            }
+            color={
+              ruleCompliance === null
+                ? "text-white"
+                : ruleCompliance >= 80
+                  ? "text-emerald-400"
+                  : "text-red-400"
+            }
+          />
+        </div>
+
+        {tradeBreaches.length > 0 && (
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <h3 className="text-sm font-medium text-slate-300">
+              Recent rule breaks
+            </h3>
+            <ul className="mt-3 space-y-2 text-sm">
+              {tradeBreaches
+                .slice()
+                .sort((a, b) => b.trade.date.localeCompare(a.trade.date))
+                .slice(0, 5)
+                .map((entry) => (
+                  <li key={entry.trade.id} className="text-slate-400">
+                    <span className="text-slate-200">
+                      {entry.trade.instrument} {entry.trade.direction}
+                    </span>{" "}
+                    · {entry.trade.date} · {entry.reasons.join("; ")}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+
+        {maxTradesLimit > 0 && (
+          <p className="mt-3 text-xs text-slate-500">
+            Overtrading days (more than {maxTradesLimit} trades):{" "}
+            {overtradingDays}
+          </p>
+        )}
       </div>
 
       <div className="mt-8">

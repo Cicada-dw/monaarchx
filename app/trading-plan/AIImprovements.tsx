@@ -18,8 +18,82 @@ import {
   fetchTrades,
   saveDecisionToDb,
   savePlanAndDecisionToDb,
+  saveRecommendationOutcome,
   type DecisionRecord,
+  type RecommendationOutcome,
+  type TradeOutcomeMetrics,
 } from "../lib/supabaseData";
+
+const money = (n: number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
+    n,
+  );
+
+const OUTCOMES: { value: RecommendationOutcome; label: string }[] = [
+  { value: "improved", label: "Improved" },
+  { value: "no_change", label: "No significant change" },
+  { value: "declined", label: "Declined" },
+  { value: "insufficient_data", label: "Not enough data" },
+];
+
+function outcomeLabel(value?: string | null) {
+  switch (value) {
+    case "improved":
+      return "Improved";
+    case "no_change":
+      return "No significant change";
+    case "declined":
+      return "Declined";
+    case "insufficient_data":
+      return "Not enough data";
+    default:
+      return null;
+  }
+}
+
+function suggestOutcome(
+  before: TradeOutcomeMetrics,
+  after: TradeOutcomeMetrics,
+): RecommendationOutcome {
+  if (before.trades < 3 || after.trades < 3) return "insufficient_data";
+
+  const winDelta = after.winRate - before.winRate;
+  const pnlDelta = after.pnl - before.pnl;
+
+  if (winDelta >= 5 && pnlDelta > 0) return "improved";
+  if (winDelta <= -5 && pnlDelta < 0) return "declined";
+  return "no_change";
+}
+
+function OutcomeMini({
+  label,
+  metrics,
+}: {
+  label: string;
+  metrics?: TradeOutcomeMetrics | null;
+}) {
+  return (
+    <div className="rounded-lg bg-slate-950 p-3">
+      <p className="text-xs uppercase text-slate-500">{label}</p>
+      <p className="mt-1 text-sm text-slate-300">
+        {metrics
+          ? `${metrics.trades} trades · ${metrics.winRate.toFixed(0)}% · ${money(
+              metrics.pnl,
+            )}`
+          : "—"}
+      </p>
+    </div>
+  );
+}
+
+function SummaryMini({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+      <p className="text-xs uppercase text-slate-500">{label}</p>
+      <p className="mt-1 text-2xl font-semibold">{value}</p>
+    </div>
+  );
+}
 
 type Severity = "good" | "warning";
 
@@ -52,6 +126,13 @@ const fieldLabels: Record<PlanField, string> = {
   riskManagement: "Risk Management",
   maxTradesPerDay: "Maximum Trades Per Day",
   tradingSessions: "Trading Sessions",
+};
+
+const fieldLayers: Record<PlanField, "Model" | "Plan"> = {
+  entryRequirements: "Model",
+  riskManagement: "Plan",
+  maxTradesPerDay: "Plan",
+  tradingSessions: "Plan",
 };
 
 function errorMessage(problem: unknown): string {
@@ -486,6 +567,22 @@ export default function AIImprovements({
       (b.createdVersion ?? 0) - (a.createdVersion ?? 0),
   );
 
+  const accepted = history.filter((decision) => decision.status === "accepted");
+  const outcomeCounts = {
+    improved: accepted.filter((d) => d.outcome === "improved").length,
+    declined: accepted.filter((d) => d.outcome === "declined").length,
+    no_change: accepted.filter((d) => d.outcome === "no_change").length,
+    insufficient_data: accepted.filter(
+      (d) => d.outcome === "insufficient_data",
+    ).length,
+  };
+  const pendingOutcomes =
+    accepted.length -
+    (outcomeCounts.improved +
+      outcomeCounts.declined +
+      outcomeCounts.no_change +
+      outcomeCounts.insufficient_data);
+
   async function handleAccept(rec: Recommendation) {
     if (busyRef.current || decisions[rec.id]) return;
 
@@ -568,6 +665,87 @@ export default function AIImprovements({
       setActionError(
         `${errorMessage(problem)} Reload the page to check the saved decision before retrying.`,
       );
+    } finally {
+      busyRef.current = false;
+      setBusyId("");
+    }
+  }
+
+  function outcomeMetrics(
+    from: string,
+    side: "before" | "after",
+  ): TradeOutcomeMetrics {
+    const closed = trades.filter(
+      (trade) =>
+        trade.status === "Closed" &&
+        trade.pnl !== null &&
+        (side === "before" ? trade.date < from : trade.date >= from),
+    );
+    const wins = closed.filter((trade) => (trade.pnl ?? 0) > 0).length;
+
+    return {
+      trades: closed.length,
+      winRate: closed.length > 0 ? (wins / closed.length) * 100 : 0,
+      pnl: closed.reduce((sum, trade) => sum + (trade.pnl ?? 0), 0),
+    };
+  }
+
+  function buildSummary(
+    outcome: RecommendationOutcome,
+    before: TradeOutcomeMetrics,
+    after: TradeOutcomeMetrics,
+  ) {
+    if (outcome === "insufficient_data") {
+      return "Not enough trades on either side to judge this recommendation.";
+    }
+
+    return [
+      `${before.trades} → ${after.trades} closed trades`,
+      `win rate ${before.winRate.toFixed(0)}% → ${after.winRate.toFixed(0)}%`,
+      `net ${money(before.pnl)} → ${money(after.pnl)}`,
+    ].join(" · ");
+  }
+
+  async function handleOutcome(
+    rec: Recommendation,
+    decision: DecisionRecord,
+    outcome: RecommendationOutcome,
+  ) {
+    if (busyRef.current) return;
+
+    busyRef.current = true;
+    setBusyId(rec.id);
+    setActionError("");
+    setMessage("");
+
+    try {
+      const before = outcomeMetrics(decision.decidedAt, "before");
+      const after = outcomeMetrics(decision.decidedAt, "after");
+      const summary = buildSummary(outcome, before, after);
+
+      await saveRecommendationOutcome(
+        market,
+        rec.id,
+        outcome,
+        before,
+        after,
+        summary,
+      );
+
+      setDecisions((previous) => ({
+        ...previous,
+        [rec.id]: {
+          ...decision,
+          outcome,
+          measuredAt: new Date().toISOString().slice(0, 10),
+          baseline: before,
+          followup: after,
+          summary,
+        },
+      }));
+      setMessage("Outcome saved.");
+    } catch (problem) {
+      setActionError(errorMessage(problem));
     } finally {
       busyRef.current = false;
       setBusyId("");
@@ -719,7 +897,23 @@ export default function AIImprovements({
                 className="rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="font-semibold">{rec.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-semibold">{rec.title}</h3>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs ${
+                        rec.field === "entryRequirements"
+                          ? "bg-purple-400/10 text-purple-300"
+                          : "bg-blue-400/10 text-blue-300"
+                      }`}
+                      title={
+                        rec.field === "entryRequirements"
+                          ? "How you trade"
+                          : "How you manage trading"
+                      }
+                    >
+                      {fieldLayers[rec.field]}
+                    </span>
+                  </div>
 
                   {decision && (
                     <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-blue-400">
@@ -768,32 +962,142 @@ export default function AIImprovements({
                 </div>
 
                 {!decision && (
-                  <div className="mt-4 flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAccept(rec)}
-                      className="min-h-11 rounded-lg bg-blue-400 px-4 text-sm font-medium text-black hover:bg-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {busyId === rec.id
-                        ? "Saving..."
-                        : "Accept & Create Version"}
-                    </button>
+                                  <div className="mt-4 flex flex-wrap gap-3">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleAccept(rec)}
+                                      className="min-h-11 rounded-lg bg-blue-400 px-4 text-sm font-medium text-black hover:bg-blue-300 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                      {busyId === rec.id
+                                        ? "Saving..."
+                                        : "Accept & Create Version"}
+                                    </button>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleReject(rec)}
-                      className="min-h-11 rounded-lg border border-slate-700 px-4 text-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
-              </article>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleReject(rec)}
+                                      className="min-h-11 rounded-lg border border-slate-700 px-4 text-sm hover:bg-slate-800 disabled:opacity-50"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+                                )}
+
+                                {decision?.status === "accepted" && (
+                                  <div className="mt-4 rounded-lg border border-blue-400/20 bg-blue-400/5 p-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="text-sm font-medium text-blue-300">
+                                        {decision.outcome
+                                          ? "Outcome recorded"
+                                          : "Tracking this recommendation"}
+                                      </p>
+                                      <p className="text-xs text-slate-400">
+                                        Since {decision.decidedAt}
+                                        {decision.measuredAt
+                                          ? ` · measured ${decision.measuredAt}`
+                                          : ""}
+                                      </p>
+                                    </div>
+
+                                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                                          <OutcomeMini
+                                                            label="Before"
+                                                            metrics={
+                                                              decision.baseline ??
+                                                              outcomeMetrics(decision.decidedAt, "before")
+                                                            }
+                                                          />
+                                                          <OutcomeMini
+                                                            label="After"
+                                                            metrics={
+                                                              decision.followup ??
+                                                              outcomeMetrics(decision.decidedAt, "after")
+                                                            }
+                                                          />
+                                                        </div>
+
+                                                        {!decision.outcome && (
+                                                          <p className="mt-2 text-xs text-slate-500">
+                                                            Live numbers update as you close trades.
+                                                          </p>
+                                                        )}
+
+                                    {decision.outcome ? (
+                                      <p className="mt-3 text-sm text-slate-300">
+                                        {decision.summary ?? "Outcome recorded."}
+                                      </p>
+                                    ) : (
+                                      <>
+                                        <p className="mt-3 text-xs text-slate-400">
+                                          Compare trades before and after the change. You need
+                                          a few trades on each side before the result means
+                                          much.
+                                        </p>
+                                        <div className="mt-3 flex flex-wrap gap-2">
+                                                                  <button
+                                                                    type="button"
+                                                                    disabled={busy}
+                                                                    onClick={() => {
+                                                                      const before = outcomeMetrics(
+                                                                        decision.decidedAt,
+                                                                        "before",
+                                                                      );
+                                                                      const after = outcomeMetrics(
+                                                                        decision.decidedAt,
+                                                                        "after",
+                                                                      );
+                                                                      void handleOutcome(
+                                                                        rec,
+                                                                        decision,
+                                                                        suggestOutcome(before, after),
+                                                                      );
+                                                                    }}
+                                                                    className="min-h-9 rounded-lg bg-blue-400/15 px-3 text-sm font-medium text-blue-300 hover:bg-blue-400/25 disabled:opacity-50"
+                                                                  >
+                                                                    {busyId === rec.id ? "Saving..." : "Auto-evaluate"}
+                                                                  </button>
+
+                                                                  {OUTCOMES.map((option) => (
+                                            <button
+                                              key={option.value}
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() =>
+                                                void handleOutcome(rec, decision, option.value)
+                                              }
+                                              className="min-h-9 rounded-lg border border-slate-700 px-3 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                                            >
+                                              {busyId === rec.id ? "Saving..." : option.label}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </article>
             );
           })}
         </div>
+      </section>
+
+      {/* Outcome summary */}
+      <section>
+        <h2 className="text-lg font-semibold">Outcome summary</h2>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <SummaryMini label="Accepted" value={String(accepted.length)} />
+          <SummaryMini label="Improved" value={String(outcomeCounts.improved)} />
+          <SummaryMini label="Declined" value={String(outcomeCounts.declined)} />
+          <SummaryMini label="No change" value={String(outcomeCounts.no_change)} />
+        </div>
+
+        <p className="mt-2 text-xs text-slate-500">
+          {outcomeCounts.insufficient_data} recommendation(s) marked not enough
+          data. {pendingOutcomes} accepted recommendation(s) not yet measured.
+        </p>
       </section>
 
       {/* Decision history */}
@@ -835,6 +1139,13 @@ export default function AIImprovements({
                 <p className="mt-1 text-xs text-slate-400">
                   {decision.decidedAt}
                 </p>
+
+                {decision.outcome && (
+                  <p className="mt-1 text-xs text-slate-400">
+                    {outcomeLabel(decision.outcome)}
+                    {decision.measuredAt ? ` · ${decision.measuredAt}` : ""}
+                  </p>
+                )}
               </div>
 
               <span

@@ -17,16 +17,16 @@ import AIImprovements from "./AIImprovements";
 
 type Tab =
   | "Overview"
-  | "My Strategy"
-  | "Trading Rules"
+  | "Risk & Limits"
+  | "Sessions"
   | "Checklist"
   | "AI Improvements"
   | "Version History";
 
 const tabs: Tab[] = [
   "Overview",
-  "My Strategy",
-  "Trading Rules",
+  "Risk & Limits",
+  "Sessions",
   "Checklist",
   "AI Improvements",
   "Version History",
@@ -137,11 +137,53 @@ export default function TradingPlanPage() {
     }
   }
 
+  async function restoreVersion(source: TradingPlan) {
+    const selectedMarket = market;
+
+    if (!selectedMarket) {
+      window.alert("Please choose a market first.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Restore version ${source.version}? This creates a new version; the current one stays in history.`,
+    );
+
+    if (!confirmed) return;
+
+    const restored: TradingPlan = {
+      ...source,
+      version: plan.version + 1,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    try {
+      const saved = await savePlanToDb(restored, selectedMarket);
+
+      setPlan(saved);
+      setVersions((previous) =>
+        [
+          ...previous.filter((item) => item.version !== saved.version),
+          saved,
+        ].sort((a, b) => a.version - b.version),
+      );
+
+      window.alert(`Restored version ${source.version} as version ${saved.version}.`);
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? `Could not restore version: ${error.message}`
+          : "Could not restore the version. Refresh to check your plan.",
+      );
+    }
+  }
+
   return (
     <AppShell title={`${market} Trading Plan`}>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-slate-400">
-          Your active {market} methodology, rules, and execution standards.
+          Your active {market} operating rules: how you manage risk, trades and
+          sessions.
         </p>
 
         <div className="flex items-center gap-3">
@@ -185,37 +227,49 @@ export default function TradingPlanPage() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <InfoCard label="Trading Style" value={plan.tradingStyle} />
-            <InfoCard label="Preferred Instruments" value={plan.instruments} />
-            <InfoCard label="Timeframes" value={plan.timeframes} />
-            <InfoCard label="Risk Parameters" value={plan.riskPerTrade} />
+            <InfoCard label="Risk per Trade" value={plan.riskPerTrade} />
+            <InfoCard label="Maximum Daily Loss" value={plan.maxDailyLoss} />
+            <InfoCard
+              label="Maximum Trades Per Day"
+              value={plan.maxTradesPerDay}
+            />
+            <InfoCard label="Trading Sessions" value={plan.tradingSessions} />
           </div>
+
+          <Link
+            href="/trading-model"
+            className="block rounded-xl border border-slate-800 bg-slate-900 p-5 text-sm text-slate-400 hover:border-blue-400/40"
+          >
+            <span className="font-medium text-slate-200">Trading Model</span> —{" "}
+            your strategy, market analysis, entry and exit conditions.
+          </Link>
         </div>
       )}
 
-      {tab === "My Strategy" && (
+      {tab === "Risk & Limits" && (
         <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <InfoCard label="Trading Methodology" value={plan.methodology} />
-          <InfoCard label="Market Structure" value={plan.marketStructure} />
-          <InfoCard label="Directional Bias" value={plan.directionalBias} />
-          <InfoCard label="Key Levels" value={plan.keyLevels} />
-          <InfoCard label="Liquidity Concepts" value={plan.liquidityConcepts} />
-          <InfoCard label="Entry Models" value={plan.entryModels} />
-          <InfoCard label="Exit Models" value={plan.exitModels} />
-        </div>
-      )}
-
-      {tab === "Trading Rules" && (
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          <InfoCard label="Risk per Trade" value={plan.riskPerTrade} />
           <InfoCard label="Maximum Daily Loss" value={plan.maxDailyLoss} />
           <InfoCard
             label="Maximum Trades Per Day"
             value={plan.maxTradesPerDay}
           />
-          <InfoCard label="Trading Sessions" value={plan.tradingSessions} />
           <InfoCard label="Risk Management" value={plan.riskManagement} />
-          <InfoCard label="Entry Requirements" value={plan.entryRequirements} />
-          <InfoCard label="Exit Requirements" value={plan.exitRequirements} />
+        </div>
+      )}
+
+      {tab === "Sessions" && (
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          <InfoCard label="Trading Sessions" value={plan.tradingSessions} />
+          <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            <p className="text-xs font-medium uppercase tracking-wider text-blue-400">
+              Reminder
+            </p>
+            <p className="mt-2 text-sm text-slate-300">
+              Session and daily limits are used by analytics and the AI review
+              to flag overtrading and plan breaks.
+            </p>
+          </div>
         </div>
       )}
 
@@ -255,13 +309,25 @@ export default function TradingPlanPage() {
                 </p>
               </div>
 
-              {v.version === plan.version ? (
-                <span className="rounded-full bg-blue-400/10 px-3 py-1 text-xs font-medium text-blue-400">
-                  Active
-                </span>
-              ) : (
-                <span className="text-xs text-slate-600">Archived</span>
-              )}
+              <div className="flex items-center gap-2">
+                {v.version === plan.version ? (
+                  <span className="rounded-full bg-blue-400/10 px-3 py-1 text-xs font-medium text-blue-400">
+                    Active
+                  </span>
+                ) : (
+                  <span className="text-xs text-slate-600">Archived</span>
+                )}
+
+                {v.version !== plan.version && (
+                  <button
+                    type="button"
+                    onClick={() => restoreVersion(v)}
+                    className="rounded-lg border border-slate-700 px-3 py-1 text-xs hover:bg-slate-800"
+                  >
+                    Restore
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -270,6 +336,8 @@ export default function TradingPlanPage() {
       {showForm && (
         <PlanForm
           plan={plan}
+          scope="plan"
+          market={market}
           onSave={handleSavePlan}
           onClose={() => setShowForm(false)}
         />

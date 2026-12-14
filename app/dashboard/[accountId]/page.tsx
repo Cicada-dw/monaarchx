@@ -31,6 +31,8 @@ import {
 } from "../../lib/supabaseData";
 import AccountLimitsDialog from "../AccountLimitsDialog";
 import StartPhase2Dialog from "../StartPhase2Dialog";
+import WithdrawDialog from "../WithdrawDialog";
+import { canTrackPayout } from "../../payouts/accountType";
 
 function Section({
   title,
@@ -65,6 +67,7 @@ function AccountDashboardInner() {
   const [loading, setLoading] = useState(true);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [phase2Open, setPhase2Open] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
   useEffect(() => {
@@ -183,6 +186,9 @@ function AccountDashboardInner() {
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 5);
 
+  const isPhase2 = /phase\s*2/i.test(phase?.phase ?? "");
+  const nextPhaseLabel = isPhase2 ? "Funded" : "Phase 2";
+
   return (
     <AppShell title={account.name}>
       <Link
@@ -207,6 +213,15 @@ function AccountDashboardInner() {
             Edit limits
           </button>
         )}
+        {canTrackPayout(account) && (
+          <button
+            type="button"
+            onClick={() => setWithdrawOpen(true)}
+            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white/50 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            Withdraw
+          </button>
+        )}
         {isPropFirm && (
           <button
             type="button"
@@ -225,10 +240,11 @@ function AccountDashboardInner() {
             <p className="text-sm font-medium text-emerald-300">
               {account.status === "Closed"
                 ? `${phase?.phase} passed — account closed`
-                : `${phase?.phase} passed — start Phase 2`}
+                : `${phase?.phase} passed — start ${nextPhaseLabel}`}
             </p>
             <p className="text-xs text-slate-400">
-              Input Phase 2 to continue. The Phase 1 trades stay on this account.
+              Start {nextPhaseLabel} to continue. The previous phase trades stay
+              on this account.
             </p>
           </div>
           <button
@@ -236,7 +252,7 @@ function AccountDashboardInner() {
             onClick={() => setPhase2Open(true)}
             className="min-h-11 rounded-lg bg-blue-400 px-4 text-sm font-medium text-black hover:bg-blue-300"
           >
-            Start Phase 2
+            Start {nextPhaseLabel}
           </button>
         </div>
       )}
@@ -269,6 +285,18 @@ function AccountDashboardInner() {
             account={account}
             onClose={() => setPhase2Open(false)}
             onSave={startPhase2}
+            defaultPhase={nextPhaseLabel}
+            nextLabel={nextPhaseLabel}
+          />
+        )}
+
+        {withdrawOpen && (
+          <WithdrawDialog
+            account={account}
+            onClose={() => setWithdrawOpen(false)}
+            onSaved={async () => {
+              setAccounts(await fetchAccounts());
+            }}
           />
         )}
       </Section>

@@ -195,16 +195,13 @@ export default function JournalPage() {
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+        <div className="mx-segmented" role="group" aria-label="Journal category">
           {tabs.map((t) => (
             <button
               key={t}
+              type="button"
+              aria-pressed={tab === t}
               onClick={() => setTab(t)}
-              className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-                tab === t
-                  ? "bg-blue-400 text-black"
-                  : "bg-slate-900 text-slate-300 hover:bg-slate-800"
-              }`}
             >
               {t}
             </button>

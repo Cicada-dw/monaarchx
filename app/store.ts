@@ -5,7 +5,7 @@ export const MARKETS = [
   "Synthetic Indices",
   "Cryptocurrency",
   "Stocks",
-  "Meme Coins",
+  "Meme coins",
 ] as const;
 
 export type Market = (typeof MARKETS)[number];
@@ -45,6 +45,9 @@ export type Account = {
     maxDrawdown?: number;
     dailyDrawdown?: number;
     minTradingDays?: number;
+    instantFunded?: boolean;
+    consistencyRule?: number;
+    result?: "Passed" | "Failed" | "Funded" | null;
   };
 };
 
@@ -74,6 +77,9 @@ export type Trade = {
     during?: string;
     after?: string;
   };
+  psychology?: string;
+  mistakes?: string;
+  explanation?: string;
 };
 
 export const starterAccounts: Account[] = [
@@ -333,8 +339,57 @@ export const starterPlan: TradingPlan = {
     "Never move stop loss wider. Risk 1% on A+ setups, 0.5% on funded/challenge accounts.",
 };
 
+export function splitEntryModels(value: string): string[] {
+  return value
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+export const drSystemPlan: TradingPlan = {
+  version: 1,
+  updatedAt: new Date().toISOString().slice(0, 10),
+  planName: "The DR System",
+  tradingStyle: "Intraday / Market Structure & Liquidity",
+  summary:
+    "A structured intraday method: direction on the higher timeframe, rejection at a fresh key level, a type 1 breakout of the pre-rejection level, a fresh zone (QM → Apex → OCL), refinement into the imbalance, stop beyond it, and target at the nearest liquidity. Models 1, 4 and 14B cover the cases where the basic system does not fire.",
+  instruments:
+    "GBPUSD, EURUSD, XAUUSD, GER40, USDJPY, GBPJPY, major indices and crypto",
+  timeframes:
+    "D1/W1 (bias), H4 (main), H1 (aggressive/refinement), M15/M5/M1 (entry)",
+  riskPerTrade: "1% max per trade, fixed from the stop; size = risk / stop distance",
+  methodology:
+    "The DR System: basic system + Model 1 + Model 4 + 14B. Freshness on two timeframes; type 1 breakout for permanent bias; external breakout only for 14B; target the last key level in 14B.",
+  marketStructure:
+    "Mark key levels (V/A/OCL), rejections vs breaks, the fresh/mitigated lifecycle, QM, apex, OCL, internal vs external breaks, and structural liquidity.",
+  directionalBias:
+    "Higher-timeframe direction is decided once and not renegotiated. Daily/weekly rejection sets bias; H4 breakout is the default; H1 is aggressive. No trade between two key levels or against the HTF storyline.",
+  keyLevels:
+    "Daily/weekly key levels, H4 pre-rejection support/resistance, fresh QM/apex/OCL, Asian high/low, the last key level, and internal vs external levels.",
+  liquidityConcepts:
+    "Internal/external liquidity, FVGs/imbalance, low-hanging fruit, nearest liquidity, and the next fresh key level. Stop beyond the imbalance candle; target nearest liquidity or the last key level.",
+  entryModels: [
+    "Basic system — rejection, type 1 breakout, fresh QM/Apex/OCL, entry inside the imbalance, stop beyond it, nearest liquidity; 1:3 minimum.",
+    "Model 1 — price leaves without a pullback; 15m type 1 break inside a fresh H4 level; entry on the pullback into the H4 level; stop beyond the level; 1:3 minimum.",
+    "Model 4 — two consecutive H4 candles and an OCL; next candle returns; 15m/30m structure complete before the return; enter inside the H4 imbalance/OCL; stop beyond OCL/swing.",
+    "14B — completed trend; reject a fresh H1 apex; external breakout of last support; new apex; trade the second bounce; stop beyond the new apex; target the last key level, never the new apex.",
+  ].join("\n"),
+  exitModels:
+    "Target nearest liquidity or the last key level (14B); no early close out of fear; exit at TP, SL, or HTF structure break. In 14B the target is the last key level, never the new apex.",
+  maxDailyLoss: "2% or 2 losing trades, or the lower account-firm limit",
+  maxTradesPerDay: "2 trades maximum",
+  tradingSessions:
+    "London and New York; avoid trading through the Asian sweep unless planned. 14B is common in gold during the Asian session.",
+  entryRequirements:
+    "Fresh key level on two timeframes; clean rejection (wick through, close back); type 1 breakout same day or next; fresh zone; 15m/30m structure for Models 1/4; external breakout for 14B; target at least 1:2 and preferably 1:3; no Asian high/low between entry and stop.",
+  exitRequirements:
+    "Target nearest liquidity or the last key level; stop beyond the zone, imbalance candle, or new apex; never move the stop wider; one entry per level/staircase; no re-entry after a stop-out.",
+  riskManagement:
+    "Risk 1% per trade (or the firm limit), fixed from the stop; position size = risk / stop distance; one entry per level; log every trade in R; run a 30-trade test without rule changes; use the checklist before entry.",
+};
+
 export function starterPlanForMarket(market: Market): TradingPlan {
-  if (market === "Forex") return starterPlan;
+  if (market === "Forex") return { ...drSystemPlan };
 
   const presets: Record<Exclude<Market, "Forex">, Partial<TradingPlan>> = {
     "Synthetic Indices": {
@@ -360,27 +415,26 @@ export function starterPlanForMarket(market: Market): TradingPlan {
         "BTC bias aligned, funding/volatility normal, key level reclaim or sweep, minimum 1:2 R:R.",
     },
     Stocks: {
-      planName: "US Equities Opening Range Plan",
-      tradingStyle: "Intraday / Opening Range & Structure",
+      planName: "Stocks Liquidity & Structure Plan",
+      tradingStyle: "Intraday / Swing Structure",
       summary:
-        "Trade liquid large-cap stocks during the US market open with clear catalysts and levels.",
-      instruments: "AAPL, TSLA, NVDA",
-      timeframes: "D1 (Levels), M15 (Opening Range), M5 (Entry)",
-      tradingSessions: "New York Equity Open (9:30am–11:30am EST)",
+        "Trade liquid large-cap names around support, resistance and session opens.",
+      instruments: "AAPL, MSFT, NVDA, SPY",
+      timeframes: "D1/H4 (Bias), H1 (Structure), M15 (Entry)",
+      tradingSessions: "Pre-Market Open / Close and US session midday",
       entryRequirements:
-        "Pre-market levels marked, SPY/QQQ direction aligned, clean break and retest, minimum 1:2 R:R.",
+        "HTF bias aligned, clean level reclaim or sweep, volume expansion, minimum 1:2 R:R.",
     },
-    "Meme Coins": {
-      planName: "Meme Coin Momentum & Strict Risk Plan",
-      tradingStyle: "Momentum / Breakout & Pullback",
+    "Meme coins": {
+      planName: "Meme Coin Risk & Momentum Plan",
+      tradingStyle: "Intraday / Momentum",
       summary:
-        "Trade high-volume narrative runners with reduced size and strict invalidation.",
-      instruments: "DOGE, PEPE, BONK",
-      timeframes: "H4/H1 (Trend), M15/M5 (Execution)",
-      riskPerTrade: "0.25%–0.5% max per trade",
-      tradingSessions: "High-volume market hours only",
+        "Trade high-volatility community tokens with strict size and fast exits.",
+      instruments: "High-liquidity meme tokens only",
+      timeframes: "D1/H4 (Bias), H1 (Structure), M5 (Entry)",
+      tradingSessions: "24/7 — one planned 2-hour window per day",
       entryRequirements:
-        "Strong volume, clear invalidation level, no chasing vertical candles, minimum 1:3 R:R.",
+        "Token liquidity healthy, momentum or reclaim confirmed, minimum 1:2 R:R, small size only.",
     },
   };
 
@@ -468,6 +522,10 @@ export type Profile = {
   tradingStyle: string;
   bio: string;
   createdAt: string;
+  currency: string;
+  timezone: string;
+  notifyInsights: boolean;
+  notifyTradeAlerts: boolean;
 };
 
 export const starterProfile: Profile = {
@@ -476,6 +534,10 @@ export const starterProfile: Profile = {
   tradingStyle: "SMC / Market Structure",
   bio: "",
   createdAt: "2025-05-01",
+  currency: "USD",
+  timezone: "UTC",
+  notifyInsights: true,
+  notifyTradeAlerts: true,
 };
 
 const PROFILE_KEY = "monaarchx_profile";

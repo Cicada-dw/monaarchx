@@ -1,78 +1,165 @@
 "use client";
 
+import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import gsap from "gsap";
 import { useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
+import Topbar from "./Topbar";
+import ThreeBackdrop from "./ThreeBackdrop";
 import { supabase } from "./lib/supabase";
-import { setCurrentUserId } from "./userStorage";
+import { setCurrentUserId, userGet } from "./userStorage";
 
 export default function AppShell({
   title,
   children,
+  showTitle = false,
 }: {
   title: string;
   children?: ReactNode;
+  showTitle?: boolean;
 }) {
   const router = useRouter();
     const [status, setStatus] = useState<"checking" | "ready" | "error">("checking");
     const [errorMessage, setErrorMessage] = useState("");
-    const [retryKey, setRetryKey] = useState(0);
+      const [retryKey, setRetryKey] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const applyPrefs = () => {
+      const raw = userGet("settings_prefs");
+      if (!raw) return;
+      try {
+        const prefs = JSON.parse(raw) as {
+          sidebarCollapsed?: boolean;
+          density?: string;
+        };
+        setCollapsed(Boolean(prefs.sidebarCollapsed));
+        document.documentElement.classList.toggle(
+          "compact",
+          prefs.density === "compact",
+        );
+      } catch {
+        // Ignore malformed preferences.
+      }
+    };
+
+    applyPrefs();
+    window.addEventListener("monaarchx_prefs", applyPrefs);
+    return () => window.removeEventListener("monaarchx_prefs", applyPrefs);
+  }, []);
 
     useEffect(() => {
-      let active = true;
       setStatus("checking");
       setErrorMessage("");
 
-      const timeout = window.setTimeout(() => {
-        if (!active) return;
-        setStatus("error");
-        setErrorMessage(
-          "We couldn’t confirm your sign-in session. Check your connection and try again.",
-        );
-      }, 8000);
+      let active = true;
+      let done = false;
+      let retry: number | undefined;
+      let timeout: number | undefined;
 
-      async function checkSession() {
-        try {
-          const { data, error: sessionError } = await supabase.auth.getSession();
-          if (!active) return;
-          if (sessionError) throw sessionError;
-          if (!data.session) {
-            router.replace("/login");
-            return;
-          }
-          setCurrentUserId(data.session.user.id);
-          setStatus("ready");
-        } catch (error) {
-          if (!active) return;
-          setStatus("error");
-          setErrorMessage(
-            error instanceof Error
-              ? error.message
-              : "Could not confirm your sign-in session.",
-          );
-        }
-      }
-
-      void checkSession();
-
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange((_event, session) => {
+      const finish = (session: Session | null) => {
+        if (!active || done) return;
+        done = true;
+        window.clearTimeout(retry);
+        window.clearTimeout(timeout);
         if (!session) {
           router.replace("/login");
           return;
         }
         setCurrentUserId(session.user.id);
         setStatus("ready");
+      };
+
+      const check = async (attempt: number) => {
+        if (!active || done) return;
+        try {
+          const result = (await Promise.race([
+            supabase.auth.getSession().then(({ data, error }) => ({
+              error,
+              session: data.session,
+            })),
+            new Promise<null>((resolve) => {
+              timeout = window.setTimeout(() => resolve(null), 5000);
+            }),
+          ])) as { error: Error | null; session: Session | null } | null;
+
+          if (!active || done) return;
+          if (result === null) {
+            if (attempt < 2) {
+              retry = window.setTimeout(() => void check(attempt + 1), 1500);
+              return;
+            }
+            setStatus("error");
+            setErrorMessage(
+              "We couldn’t confirm your sign-in session. Check your connection and try again.",
+            );
+            return;
+          }
+          if (result.error) throw result.error;
+          finish(result.session);
+        } catch (problem) {
+          if (!active || done) return;
+          if (attempt < 2) {
+            retry = window.setTimeout(() => void check(attempt + 1), 1500);
+            return;
+          }
+          setStatus("error");
+          setErrorMessage(
+            problem instanceof Error
+              ? problem.message
+              : "We couldn’t confirm your sign-in session. Check your connection and try again.",
+          );
+        }
+      };
+
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((_event, session) => {
+        finish(session);
       });
+
+      void check(0);
 
       return () => {
         active = false;
+        window.clearTimeout(retry);
         window.clearTimeout(timeout);
         subscription.unsubscribe();
       };
     }, [router, retryKey]);
+
+    useLayoutEffect(() => {
+      if (status !== "ready") return;
+
+      const main = mainRef.current;
+      if (!main) return;
+
+      if (
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ) {
+        return;
+      }
+
+      const context = gsap.context(() => {
+        gsap.fromTo(
+          main.children,
+          { opacity: 0, y: 14 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.55,
+            delay: 0.05,
+            stagger: 0.06,
+            ease: "power3.out",
+          },
+        );
+      }, main);
+
+      return () => context.revert();
+    }, [status, title]);
 
     if (status === "checking") {
       return (
@@ -116,14 +203,38 @@ export default function AppShell({
     }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white md:flex">
-      <Sidebar />
+    <div className="relative min-h-screen overflow-x-hidden text-white md:flex">
+      <div className="pointer-events-none fixed inset-0 -z-10">
+        <ThreeBackdrop />
+        <div className="absolute inset-0 bg-[radial-gradient(70%_50%_at_50%_0%,rgba(37,99,235,0.18),transparent_70%)]" />
+      </div>
 
-      <main className="min-w-0 flex-1 p-4 sm:p-6 md:p-8">
-        <h1 className="wrap-break-word text-2xl font-semibold sm:text-3xl">
-          {title}
-        </h1>
-        {children}
+      <Sidebar
+        collapsed={collapsed}
+        onToggleCollapsed={() => setCollapsed((value) => !value)}
+      />
+
+      <Topbar
+        title={title}
+        collapsed={collapsed}
+        onToggleCollapsed={() => setCollapsed((value) => !value)}
+      />
+
+      <main
+        ref={mainRef}
+        className={`relative z-10 min-w-0 flex-1 px-4 pt-20 sm:px-6 md:pt-[88px] ${
+          collapsed ? "md:pl-[72px]" : "md:pl-[250px]"
+        } md:pr-8`}
+      >
+        <div className="mb-4 h-px w-full bg-gradient-to-r from-transparent via-blue-400/40 to-transparent" />
+        {showTitle && (
+          <h1 className="mx-display wrap-break-word text-2xl font-semibold sm:text-3xl">
+            {title}
+          </h1>
+        )}
+        <div className="mx-auto w-full max-w-[1600px] space-y-3 pb-8">
+          {children}
+        </div>
       </main>
     </div>
   );

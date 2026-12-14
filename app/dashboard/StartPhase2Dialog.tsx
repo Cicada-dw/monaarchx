@@ -11,13 +11,22 @@ export default function StartPhase2Dialog({
   account,
   onClose,
   onSave,
+  defaultPhase = "Phase 2",
+  nextLabel = "Phase 2",
 }: {
   account: Account;
   onClose: () => void;
   onSave: (input: Phase2Input) => void | Promise<void>;
+  defaultPhase?: string;
+  nextLabel?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [phase, setPhase] = useState("Phase 2");
+  const isFundedPhase = /funded/i.test(defaultPhase);
+  const [phase, setPhase] = useState(defaultPhase);
+  const [program, setProgram] = useState<
+    "Evaluation" | "Funded" | "Instant Funded"
+  >(isFundedPhase ? "Funded" : "Evaluation");
+  const [consistencyRule, setConsistencyRule] = useState("40");
   const [startingBalance, setStartingBalance] = useState(
     String(Math.round(account.balance)),
   );
@@ -61,7 +70,9 @@ export default function StartPhase2Dialog({
     event.preventDefault();
     setError("");
 
-    const nextPhase = phase.trim();
+    const isInstant = program === "Instant Funded";
+    const consistency = Number(consistencyRule);
+    const nextPhase = isInstant ? "Funded" : phase.trim();
     const start = Number(startingBalance);
     const targetPct = Number(target);
     const max = Number(maxDrawdown);
@@ -70,6 +81,15 @@ export default function StartPhase2Dialog({
 
     if (!nextPhase) {
       setError("Enter a phase name.");
+      return;
+    }
+    if (
+      isInstant &&
+      (!Number.isFinite(consistency) ||
+        consistency <= 0 ||
+        consistency >= 100)
+    ) {
+      setError("Consistency rule must be between 0 and 100.");
       return;
     }
     if (!Number.isFinite(start) || start <= 0) {
@@ -103,6 +123,8 @@ export default function StartPhase2Dialog({
         maxDrawdown: max,
         dailyDrawdown: daily,
         minTradingDays: Math.round(min),
+        instantFunded: isInstant,
+        consistencyRule: isInstant ? consistency : undefined,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the next phase.");
@@ -124,7 +146,7 @@ export default function StartPhase2Dialog({
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 p-4 sm:px-6">
           <div>
             <h2 id="phase2-title" className="text-lg font-semibold sm:text-xl">
-              Start Phase 2
+              Start {nextLabel}
             </h2>
             <p className="mt-1 text-xs text-slate-400">{account.name}</p>
           </div>
@@ -132,7 +154,7 @@ export default function StartPhase2Dialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Phase 2 form"
+            aria-label={`Close ${nextLabel} form`}
             className="grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800"
           >
             ✕
@@ -151,11 +173,46 @@ export default function StartPhase2Dialog({
               value={phase}
               onChange={(event) => setPhase(event.target.value)}
               type="text"
-              placeholder="Phase 2"
+              placeholder={nextLabel}
               className={field}
               required
             />
           </label>
+
+          <label className="block text-sm text-slate-300">
+            Program
+            <select
+              value={program}
+              onChange={(event) =>
+                setProgram(
+                  event.target.value as "Evaluation" | "Funded" | "Instant Funded",
+                )
+              }
+              className={field}
+            >
+              <option value="Evaluation">Evaluation</option>
+              <option value="Funded">Funded</option>
+              <option value="Instant Funded">Instant Funded</option>
+            </select>
+          </label>
+
+          {program === "Instant Funded" && (
+            <label className="block text-sm text-slate-300">
+              Consistency rule (max % from one day)
+              <input
+                value={consistencyRule}
+                onChange={(event) => setConsistencyRule(event.target.value)}
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                max="99.99"
+                step="any"
+                placeholder="40"
+                className={field}
+                required
+              />
+            </label>
+          )}
 
           <label className="block text-sm text-slate-300">
             Starting balance
@@ -260,7 +317,7 @@ export default function StartPhase2Dialog({
               disabled={saving}
               className="min-h-11 rounded-lg bg-blue-400 px-4 text-sm font-medium text-black hover:bg-blue-300 disabled:opacity-50"
             >
-              {saving ? "Starting..." : "Create Phase 2"}
+              {saving ? "Starting..." : program === "Instant Funded" ? "Create instant funded" : "Create funded account"}
             </button>
           </div>
         </footer>

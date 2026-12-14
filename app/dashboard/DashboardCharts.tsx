@@ -20,6 +20,7 @@ const tooltipStyle = {
   backgroundColor: "#0f172a",
   border: "1px solid #1e293b",
   borderRadius: "8px",
+  color: "#e2e8f0",
 };
 
 export function WinLossChart({ trades }: { trades: Trade[] }) {
@@ -61,7 +62,12 @@ export function WinLossChart({ trades }: { trades: Trade[] }) {
                   />
                 ))}
               </Pie>
-              <Tooltip contentStyle={tooltipStyle} />
+              <Tooltip
+                contentStyle={tooltipStyle}
+                labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
+                itemStyle={{ color: "#cbd5e1" }}
+                cursor={false}
+              />
             </PieChart>
           </ResponsiveContainer>
         )}
@@ -100,8 +106,18 @@ export function MonthlyChart({ trades }: { trades: Trade[] }) {
               <CartesianGrid stroke="#1e293b" />
               <XAxis dataKey="month" stroke="#64748b" fontSize={12} />
               <YAxis stroke="#64748b" fontSize={12} />
-              <Tooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="pnl" fill="#60a5fa" radius={[4, 4, 0, 0]} />
+              <Tooltip
+                contentStyle={tooltipStyle}
+                labelStyle={{ color: "#e2e8f0", fontWeight: 600 }}
+                itemStyle={{ color: "#cbd5e1" }}
+                cursor={false}
+              />
+              <Bar
+                dataKey="pnl"
+                fill="#60a5fa"
+                radius={[4, 4, 0, 0]}
+                activeBar={{ fill: "#93c5fd" }}
+              />
             </BarChart>
           </ResponsiveContainer>
         )}

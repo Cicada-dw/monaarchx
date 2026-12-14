@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import type { Account, Trade } from "../store";
+import { canTrackPayout } from "../payouts/accountType";
 
 const money = (n: number, currency = "USD") =>
   new Intl.NumberFormat("en-US", {
@@ -125,11 +127,13 @@ export default function AccountsOverview({
   trades,
   onOpen,
   onDelete,
+  onWithdraw,
 }: {
   accounts: Account[];
   trades: Trade[];
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  onWithdraw: (account: Account) => void;
 }) {
   if (accounts.length === 0) {
     return (
@@ -138,6 +142,17 @@ export default function AccountsOverview({
         <span className="text-blue-400">+ Add Account</span> to create your
         first one.
       </div>
+    );
+  }
+
+  const personalAccounts = accounts.filter((account) => account.type === "Personal");
+  if (accounts.length > 1 && personalAccounts.length === accounts.length) {
+    return (
+      <PersonalAccountsCard
+        accounts={personalAccounts}
+        trades={trades}
+        onOpen={onOpen}
+      />
     );
   }
 
@@ -172,7 +187,7 @@ export default function AccountsOverview({
         return (
           <div
             key={a.id}
-            className="group animate-fade-up relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 shadow-none hover:shadow-none hover:border-blue-400/50"
+            className="group animate-fade-up relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 shadow-none transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-400/50 hover:shadow-none"
             style={{ animationDelay: `${index * 70}ms` }}
           >
             <button
@@ -201,7 +216,7 @@ export default function AccountsOverview({
                 <div>
                   <p className="text-xs text-slate-500">Balance</p>
                   <p className="mt-0.5 text-2xl font-semibold tabular-nums">
-                    {money(a.balance, a.currency)}
+                    {money(a.balance, "USD")}
                   </p>
                 </div>
                 <div className="text-right">
@@ -212,7 +227,7 @@ export default function AccountsOverview({
                     }`}
                   >
                     {up ? "+" : ""}
-                    {money(pnl, a.currency)}
+                    {money(pnl, "USD")}
                   </p>
                 </div>
               </div>
@@ -248,8 +263,26 @@ export default function AccountsOverview({
                 </div>
               )}
 
+              </button>
 
-            </button>
+            {canTrackPayout(a) && (
+              <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 px-5 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => onWithdraw(a)}
+                  className="min-h-9 rounded-md border border-slate-700 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-blue-400/40 hover:text-blue-300"
+                >
+                  Withdraw
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpen(a.id)}
+                  className="min-h-9 rounded-md px-3 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300"
+                >
+                  Open account →
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -265,6 +298,120 @@ export default function AccountsOverview({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function PersonalAccountsCard({
+  accounts,
+  trades,
+  onOpen,
+}: {
+  accounts: Account[];
+  trades: Trade[];
+  onOpen: (id: string) => void;
+}) {
+  const totalInitial = accounts.reduce((sum, account) => sum + account.initial, 0);
+  const totalBalance = accounts.reduce((sum, account) => sum + account.balance, 0);
+  const totalPnl = totalBalance - totalInitial;
+
+  const points: { label: string; value: number }[] = [
+    { label: "Start", value: totalInitial },
+  ];
+
+  trades
+    .filter(
+      (trade) =>
+        accounts.some((account) => account.id === trade.accountId) &&
+        trade.status === "Closed" &&
+        trade.pnl !== null,
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .forEach((trade) => {
+      points.push({
+        label: trade.exitDate || trade.date,
+        value: points[points.length - 1].value + (trade.pnl ?? 0),
+      });
+    });
+
+  const last = points[points.length - 1];
+  if (points.length === 1 || Math.abs(last.value - totalBalance) > 0.005) {
+    points.push({ label: "Now", value: totalBalance });
+  }
+
+  return (
+    <div className="mb-10 mt-8 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
+            Personal accounts
+          </p>
+          <h2 className="mt-1 text-lg font-semibold text-white">
+            {accounts.length} personal accounts
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Combined overview for your personal accounts.
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-slate-500">Combined balance</p>
+          <p className="text-2xl font-semibold tabular-nums">
+            {money(totalBalance)}
+          </p>
+          <p
+            className={`mt-0.5 text-sm font-medium tabular-nums ${
+              totalPnl >= 0 ? "text-emerald-400" : "text-red-400"
+            }`}
+          >
+            {totalPnl >= 0 ? "+" : ""}
+            {money(totalPnl)}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4">
+        <Sparkline
+          values={points.map((point) => point.value)}
+          positive={totalPnl >= 0}
+          id="personal-accounts"
+        />
+      </div>
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        {accounts.map((account) => (
+          <button
+            key={account.id}
+            type="button"
+            onClick={() => onOpen(account.id)}
+            className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-left transition-colors hover:border-blue-400/40 hover:bg-white/[0.06]"
+          >
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium text-white">
+                {account.name}
+              </span>
+              <span className="block text-xs text-slate-500">
+                {account.type} · {account.broker}
+              </span>
+            </span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums text-slate-200">
+              {money(account.balance)}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+        <p className="text-[11px] text-slate-500">
+          Open an account to manage its trades, or manage them all on the Accounts
+          page.
+        </p>
+        <Link
+          href="/accounts"
+          className="rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
+        >
+          Manage accounts →
+        </Link>
+      </div>
     </div>
   );
 }
