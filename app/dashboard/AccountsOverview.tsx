@@ -187,21 +187,21 @@ export default function AccountsOverview({
         return (
           <div
             key={a.id}
-            className="group animate-fade-up relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 shadow-none transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-400/50 hover:shadow-none"
+            className="group animate-fade-up relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-400/50 sm:p-5"
             style={{ animationDelay: `${index * 70}ms` }}
           >
             <button
               type="button"
               onClick={() => onOpen(a.id)}
-              className="block w-full p-5 pr-12 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400/50"
+              className="block w-full pr-12 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400/50 sm:pr-12"
             >
-              <div className="flex items-start justify-between gap-3 pr-8">
-                <p className="mt-0.5 truncate text-lg font-semibold">
+              <div className="flex items-start justify-between gap-3 pr-12">
+                <p className="mt-0.5 min-w-0 truncate text-base font-semibold sm:text-lg">
                   {title}
                 </p>
               </div>
               <div className="mt-1 flex items-start justify-between gap-3">
-                <p className="min-w-0 truncate text-xs text-slate-500">
+                <p className="min-w-0 truncate text-[11px] text-slate-500 sm:text-xs">
                   {placeholderNumber
                     ? `${a.broker} · ${a.type}`
                     : `${a.name} · ${a.broker} · ${a.type}`}
@@ -215,7 +215,7 @@ export default function AccountsOverview({
               <div className="mt-4 flex items-end justify-between gap-3">
                 <div>
                   <p className="text-xs text-slate-500">Balance</p>
-                  <p className="mt-0.5 text-2xl font-semibold tabular-nums">
+                  <p className="mt-0.5 text-xl font-semibold tabular-nums sm:text-2xl">
                     {money(a.balance, "USD")}
                   </p>
                 </div>
@@ -266,18 +266,18 @@ export default function AccountsOverview({
               </button>
 
             {canTrackPayout(a) && (
-              <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 px-5 py-2.5">
+              <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 px-4 py-2.5 sm:px-5">
                 <button
                   type="button"
                   onClick={() => onWithdraw(a)}
-                  className="min-h-9 rounded-md border border-slate-700 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-blue-400/40 hover:text-blue-300"
+                  className="min-h-10 flex-1 rounded-md border border-slate-700 px-3 text-xs font-medium text-slate-300 transition-colors hover:border-blue-400/40 hover:text-blue-300"
                 >
                   Withdraw
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpen(a.id)}
-                  className="min-h-9 rounded-md px-3 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300"
+                  className="min-h-10 flex-1 rounded-md px-3 text-xs font-medium text-blue-400 transition-colors hover:text-blue-300"
                 >
                   Open account →
                 </button>
@@ -291,9 +291,9 @@ export default function AccountsOverview({
                 e.stopPropagation();
                 onDelete(a.id);
               }}
-              className="absolute right-3 top-3 rounded p-1 text-slate-600 opacity-0 transition hover:bg-slate-800 hover:text-red-400 focus:opacity-100 group-hover:opacity-100"
+              className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-red-400 focus-visible:bg-slate-800 focus-visible:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60 sm:right-3 sm:top-3"
             >
-              ✕
+              <span aria-hidden="true">✕</span>
             </button>
           </div>
         );

@@ -18,6 +18,16 @@ const formatPnl = (n: number, currency: string) => {
   return money(0, currency);
 };
 
+const formatCompactPnl = (n: number, currency: string) => {
+  const compact = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
+  return n > 0 ? `+ ${compact.format(n)}` : compact.format(n);
+};
+
 function DayStat({
   label,
   value,
@@ -207,7 +217,7 @@ export default function AccountCalendar({
         </div>
       )}
 
-      <div className="rounded-xl border border-white/10 bg-slate-900/70 p-6">
+      <div className="rounded-xl border border-white/10 bg-slate-900/70 p-4 sm:p-6">
         <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div className="flex flex-col items-center gap-2 min-[420px]:flex-row min-[420px]:items-center md:justify-start">
           <button
@@ -380,18 +390,18 @@ export default function AccountCalendar({
         </div>
       </div>
 
-      <div className="hidden lg:grid lg:grid-cols-7 mb-2 gap-2 px-1 md:gap-4">
+      <div className="mb-1.5 grid grid-cols-7 gap-1 px-0.5 sm:mb-2 sm:gap-2 sm:px-1">
         {HEADER_DAYS.map((day) => (
           <div
             key={day}
-            className="py-1.5 text-center text-[10px] font-semibold tracking-wider text-white/50 uppercase md:text-xs"
+            className="py-1.5 text-center text-[9px] font-semibold tracking-wider text-white/50 uppercase sm:text-xs"
           >
             {day}
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 p-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 md:gap-4">
+      <div className="grid grid-cols-7 gap-0.5 p-1 sm:gap-2 sm:p-2">
         {cells.map((date) => {
           const key = keyOf(date);
           const inMonth =
@@ -416,7 +426,7 @@ export default function AccountCalendar({
             <div
               key={key}
               onClick={() => inMonth && setSelected(key)}
-              className={`relative flex min-h-[100px] cursor-pointer flex-col rounded-xl border border-white/10 p-3 transition-all hover:bg-white/10 ${tone} ${
+              className={`relative flex min-h-[72px] cursor-pointer flex-col rounded-xl border border-white/10 p-1.5 transition-all hover:bg-white/10 sm:min-h-[100px] sm:p-3 ${tone} ${
                 isToday ? "border-2" : ""
               }`}
               style={
@@ -428,15 +438,15 @@ export default function AccountCalendar({
                   : undefined
               }
             >
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-1.5 flex items-center justify-between gap-1 sm:mb-2">
                 <span
-                  className={`text-xs font-semibold ${
+                  className={`text-xs font-semibold sm:text-sm ${
                     inMonth ? "text-white" : "text-white/40"
                   }`}
                 >
                   {date.getDate()}
                 </span>
-                <span className="text-[10px] font-medium text-white/20 uppercase">
+                <span className="hidden text-[10px] font-medium text-white/20 uppercase sm:block">
                   {DAY_NAMES[date.getDay()]}
                 </span>
               </div>
@@ -444,7 +454,7 @@ export default function AccountCalendar({
               {row && (
                 <div className="flex flex-1 flex-col justify-center gap-1">
                   <span
-                    className={`text-base font-bold ${
+                    className={`w-full truncate text-center text-[13px] font-bold sm:text-sm ${
                       mode === "pnl"
                         ? row.pnl >= 0
                           ? "text-emerald-400"
@@ -453,11 +463,11 @@ export default function AccountCalendar({
                     }`}
                   >
                     {mode === "pnl"
-                      ? formatPnl(row.pnl, currency)
+                      ? formatCompactPnl(row.pnl, currency)
                       : String(row.trades)}
                   </span>
                   {mode === "pnl" && (
-                    <div className="flex items-center gap-1 text-[11px] text-white/40">
+                    <div className="flex items-center justify-center gap-1 text-[10px] text-white/40 sm:text-[11px]">
                       <svg
                         className="h-3.5 w-3.5"
                         viewBox="0 0 24 24"

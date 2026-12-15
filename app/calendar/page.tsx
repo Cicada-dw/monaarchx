@@ -770,18 +770,18 @@ export default function CalendarPage() {
           </div>
 
                   <div className="mt-4 overflow-hidden rounded-xl border border-slate-800 bg-slate-900">
-                                  <div className="hidden lg:grid lg:grid-cols-7 mb-2 gap-2 px-1 md:gap-4">
-                                    {WEEK_DAYS.map((day) => (
-                                      <div
-                                        key={day}
-                                        className="py-1.5 text-center text-[10px] font-semibold tracking-wider text-white/50 uppercase md:text-xs"
-                                      >
-                                        {day}
-                                      </div>
-                                    ))}
-                                  </div>
+                                    <div className="mb-1.5 grid grid-cols-7 gap-1 px-0.5 sm:mb-2 sm:gap-2 sm:px-1">
+                                      {WEEK_DAYS.map((day) => (
+                                        <div
+                                          key={day}
+                                          className="py-1.5 text-center text-[9px] font-semibold tracking-wider text-white/50 uppercase sm:text-xs"
+                                        >
+                                          {day}
+                                        </div>
+                                      ))}
+                                    </div>
 
-                                  <div className="grid grid-cols-2 gap-2 p-1 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 md:gap-4">
+                                    <div className="grid grid-cols-7 gap-0.5 p-1 sm:gap-2 sm:p-2">
                                     {cells.map((cell) => {
                                       const key = dateKey(cell);
                                       const day = dayMap.get(key);
@@ -825,12 +825,12 @@ export default function CalendarPage() {
                                               ? `${key}: ${money(day.pnl, currency)}`
                                               : key
                                           }
-                                          className={`relative flex min-h-[100px] min-w-0 cursor-pointer flex-col rounded-xl border border-white/10 p-3 text-left transition-all hover:bg-white/10 ${tone} ${
+                                          className={`relative flex min-h-[72px] min-w-0 cursor-pointer flex-col rounded-xl border border-white/10 p-1.5 text-left transition-all hover:bg-white/10 sm:min-h-[100px] sm:p-3 ${tone} ${
                                             isToday ? "border-2 border-blue-400" : ""
                                           } focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-blue-400`}
                                           style={!inMonth ? { backgroundImage: STRIPE } : undefined}
                                         >
-                                          <div className="mb-2 flex items-center justify-between gap-1">
+                                          <div className="mb-1.5 flex items-center justify-between gap-1 sm:mb-2">
                                             <div className="flex min-w-0 items-center gap-1">
                                               <span
                                                 className={`text-xs font-semibold sm:text-sm ${
@@ -846,7 +846,7 @@ export default function CalendarPage() {
                                                 />
                                               )}
                                             </div>
-                                            <span className="shrink-0 text-[10px] font-medium text-white/20 uppercase">
+                                            <span className="hidden shrink-0 text-[10px] font-medium text-white/20 uppercase sm:block">
                                               {DAY_NAMES[cell.getDay()]}
                                             </span>
                                           </div>
@@ -856,11 +856,11 @@ export default function CalendarPage() {
                                               {mode === "pnl" && day?.closed.length ? (
                                                 <>
                                                   <span
-                                                    className={`text-base font-bold ${resultColor(day.pnl)}`}
+                                                    className={`w-full truncate text-center text-[13px] font-bold sm:text-base ${resultColor(day.pnl)}`}
                                                   >
-                                                    {money(day.pnl, currency)}
+                                                    {money(day.pnl, currency, true)}
                                                   </span>
-                                                  <div className="flex items-center gap-1 text-[11px] text-white/40">
+                                                  <div className="flex items-center justify-center gap-1 text-[10px] text-white/40 sm:text-[11px]">
                                                     <svg
                                                       className="h-3.5 w-3.5"
                                                       viewBox="0 0 24 24"
@@ -879,10 +879,10 @@ export default function CalendarPage() {
                                                 </>
                                               ) : (
                                                 <>
-                                                  <span className="text-base font-bold text-white">
+                                                  <span className="text-[13px] font-bold text-white sm:text-base">
                                                     {activityCount}
                                                   </span>
-                                                  <span className="text-[11px] text-white/40">
+                                                  <span className="text-[10px] text-white/40 sm:text-[11px]">
                                                     trade{activityCount === 1 ? "" : "s"}
                                                   </span>
                                                 </>
