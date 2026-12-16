@@ -7,7 +7,20 @@ const field =
   "mt-1 block min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-base text-white outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20";
 
 const MAX_IMAGE_SIZE = 700_000;
+const MAX_AFTER_IMAGES = 5;
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function readImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The image could not be read."));
+    };
+    reader.onerror = () => reject(new Error("The image could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function CloseTradeForm({
   trade,
@@ -15,18 +28,22 @@ export default function CloseTradeForm({
   onClose,
 }: {
   trade: Trade;
-  onSave: (exitPrice: number, pnl: number, afterScreenshot?: string) => void;
+  onSave: (
+    exitPrice: number,
+    pnl: number,
+    afterScreenshots?: string[],
+    lesson?: string,
+  ) => void;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const readerRef = useRef<FileReader | null>(null);
 
   const [exitPrice, setExitPrice] = useState("");
   const [pnl, setPnl] = useState("");
-  const [afterScreenshot, setAfterScreenshot] = useState("");
+  const [afterScreenshots, setAfterScreenshots] = useState<string[]>([]);
   const [imageError, setImageError] = useState("");
   const [formError, setFormError] = useState("");
+  const [lesson, setLesson] = useState("");
   const [reading, setReading] = useState(false);
 
   useEffect(() => {
@@ -39,64 +56,55 @@ export default function CloseTradeForm({
     return () => {
       document.body.style.overflow = previousOverflow;
       if (dialog?.open) dialog.close();
-
-      const reader = readerRef.current;
-      readerRef.current = null;
-      if (reader && reader.readyState === FileReader.LOADING) reader.abort();
     };
   }, []);
 
-  function handleImage(file: File | null) {
-    const previous = readerRef.current;
-    readerRef.current = null;
-    if (previous && previous.readyState === FileReader.LOADING)
-      previous.abort();
+  function handleAfterImages(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
 
-    setAfterScreenshot("");
-    setImageError("");
-    setReading(false);
+    const remaining = MAX_AFTER_IMAGES - afterScreenshots.length;
+    const accepted: File[] = [];
+    const problems: string[] = [];
 
-    if (!file) return;
-
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      setImageError("Please select a JPG, PNG, or WebP image.");
-      return;
-    }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      setImageError("Image is too large. Please use one under 700KB.");
-      return;
-    }
-
-    const reader = new FileReader();
-    readerRef.current = reader;
-    setReading(true);
-
-    reader.onload = () => {
-      if (readerRef.current !== reader) return;
-      readerRef.current = null;
-      setReading(false);
-
-      if (typeof reader.result === "string") {
-        setAfterScreenshot(reader.result);
+    for (const file of files) {
+      if (!ALLOWED_TYPES.includes(file.type)) {
+        problems.push(`${file.name}: use JPG, PNG, or WebP.`);
+      } else if (file.size > MAX_IMAGE_SIZE) {
+        problems.push(`${file.name}: image must be under 700KB.`);
+      } else if (accepted.length >= remaining) {
+        problems.push(`${file.name}: maximum ${MAX_AFTER_IMAGES} images.`);
       } else {
-        setImageError("The image could not be read.");
+        accepted.push(file);
       }
-    };
+    }
 
-    reader.onerror = () => {
-      if (readerRef.current !== reader) return;
-      readerRef.current = null;
-      setReading(false);
-      setImageError("The image could not be read. Please try another.");
-    };
+    if (accepted.length === 0) {
+      setImageError(problems.join(" "));
+      return;
+    }
 
-    reader.readAsDataURL(file);
+    setReading(true);
+    setImageError("");
+
+    Promise.all(accepted.map(readImageFile))
+      .then((loaded) => {
+        setAfterScreenshots((previous) =>
+          [...previous, ...loaded].slice(0, MAX_AFTER_IMAGES),
+        );
+        setImageError(problems.join(" "));
+      })
+      .catch(() => {
+        setImageError("One or more images could not be read.");
+      })
+      .finally(() => setReading(false));
   }
 
-  function removeImage() {
-    handleImage(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+  function removeAfterImage(index: number) {
+    setAfterScreenshots((previous) =>
+      previous.filter((_, imageIndex) => imageIndex !== index),
+    );
+    setImageError("");
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -119,7 +127,12 @@ export default function CloseTradeForm({
       return;
     }
 
-    onSave(price, result, afterScreenshot || undefined);
+    onSave(
+      price,
+      result,
+      afterScreenshots.length > 0 ? afterScreenshots : undefined,
+      lesson.trim() || undefined,
+    );
   }
 
   return (
@@ -198,28 +211,41 @@ export default function CloseTradeForm({
             </span>
           </label>
 
+          <label className="block text-sm text-slate-300">
+            Lesson / what I learned
+            <textarea
+              value={lesson}
+              onChange={(event) => setLesson(event.target.value)}
+              rows={3}
+              placeholder="What would you do differently, and what did you learn from this trade?"
+              className={`${field} resize-y`}
+            />
+            <span className="mt-1 block text-xs text-slate-500">
+              Saved with the trade so you can review it later.
+            </span>
+          </label>
+
           <section className="rounded-xl border border-slate-800 bg-slate-950 p-4">
             <label className="block text-sm text-slate-300">
-              After-exit screenshot
+              After-exit screenshots
               <input
-                ref={fileInputRef}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
+                multiple
                 disabled={reading}
-                onChange={(event) =>
-                  handleImage(event.target.files?.[0] ?? null)
-                }
+                onChange={handleAfterImages}
                 className="mt-3 block w-full min-w-0 text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-400 file:px-3 file:py-3 file:text-sm file:font-medium file:text-black disabled:opacity-50"
               />
             </label>
 
             <p className="mt-2 text-xs leading-relaxed text-slate-400">
-              Optional. JPG, PNG, or WebP under 700KB.
+              Select several images. Up to {MAX_AFTER_IMAGES} images. JPG,
+              PNG, or WebP under 700KB each.
             </p>
 
             {reading && (
               <p role="status" className="mt-3 text-sm text-blue-400">
-                Loading image...
+                Loading images...
               </p>
             )}
 
@@ -229,22 +255,25 @@ export default function CloseTradeForm({
               </p>
             )}
 
-            {afterScreenshot && (
-              <img
-                src={afterScreenshot}
-                alt="After-exit screenshot preview"
-                className="mt-3 max-h-56 w-full rounded-lg border border-slate-700 bg-slate-900 object-contain"
-              />
-            )}
-
-            {(afterScreenshot || imageError) && (
-              <button
-                type="button"
-                onClick={removeImage}
-                className="mt-2 min-h-11 w-full rounded-lg text-sm text-red-400 hover:bg-red-400/10"
-              >
-                Remove screenshot
-              </button>
+            {afterScreenshots.length > 0 && (
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {afterScreenshots.map((image, index) => (
+                  <div key={`${image}-${index}`} className="min-w-0">
+                    <img
+                      src={image}
+                      alt={`After-exit screenshot ${index + 1} preview`}
+                      className="max-h-40 w-full rounded-lg border border-slate-700 bg-slate-900 object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeAfterImage(index)}
+                      className="mt-1 min-h-9 w-full rounded-lg text-xs text-red-400 hover:bg-red-400/10"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </section>
         </div>

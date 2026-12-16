@@ -26,6 +26,7 @@ import {
   fetchTrades,
   removeTrade,
   updateAccountBalance,
+  applyDailyCommission,
   uploadScreenshotIfNeeded,
 } from "../lib/supabaseData";
 
@@ -263,45 +264,72 @@ export default function TradesPage() {
   async function handleCloseSave(
     exitPrice: number,
     pnl: number,
-    afterScreenshot?: string,
+    afterScreenshots?: string[],
+    lesson?: string,
   ) {
     if (!closingTrade) return;
     setSaving(true);
     try {
-      let afterPath: string | undefined;
-      if (afterScreenshot) {
-        afterPath = await uploadScreenshotIfNeeded(
-          afterScreenshot,
-          `trades/${closingTrade.id}/after`,
-        );
+      const existingScreenshots = closingTrade.screenshots || {};
+      const existingAfter = existingScreenshots.after ?? [];
+
+      let afterPaths: string[] = [];
+      if (afterScreenshots?.length) {
+        for (let i = 0; i < afterScreenshots.length; i++) {
+          const path = await uploadScreenshotIfNeeded(
+            afterScreenshots[i],
+            `trades/${closingTrade.id}/after/${i + 1}`,
+          );
+          if (path) afterPaths.push(path);
+        }
       }
+
       const exitDate = new Date().toISOString().slice(0, 10);
       const mergedScreenshots = {
-        ...(closingTrade.screenshots || {}),
-        ...(afterPath ? { after: afterPath } : {}),
+        ...existingScreenshots,
+        ...(afterPaths.length
+          ? { after: [...existingAfter, ...afterPaths] }
+          : {}),
       };
+
+      const account = accounts.find(
+        (a) => a.id === closingTrade.accountId,
+      );
+      let accountForUpdate = account;
+      if (account) {
+        const withCommission = await applyDailyCommission(account.id);
+        if (withCommission) accountForUpdate = withCommission;
+      }
+
       await closeTradeInDb(
         closingTrade.id,
         exitPrice,
         pnl,
         exitDate,
         Object.keys(mergedScreenshots).length ? mergedScreenshots : undefined,
+        lesson,
       );
 
-      const account = accounts.find((a) => a.id === closingTrade.accountId);
-      if (account) {
-        const newBalance = account.balance + pnl;
+      if (accountForUpdate) {
+        const newBalance = accountForUpdate.balance + pnl;
         const returnPct =
-          account.initial > 0
-            ? ((newBalance - account.initial) / account.initial) * 100
+          accountForUpdate.initial > 0
+            ? ((newBalance - accountForUpdate.initial) /
+                accountForUpdate.initial) *
+              100
             : 0;
-        const newProp = account.propFirm
-          ? { ...account.propFirm, current: Number(returnPct.toFixed(2)) }
+        const newProp = accountForUpdate.propFirm
+          ? { ...accountForUpdate.propFirm, current: Number(returnPct.toFixed(2)) }
           : null;
-        await updateAccountBalance(account.id, newBalance, newBalance, newProp);
+        await updateAccountBalance(
+          accountForUpdate.id,
+          newBalance,
+          newBalance,
+          newProp,
+        );
         setAccounts((prev) =>
           prev.map((a) =>
-            a.id === account.id
+            a.id === accountForUpdate.id
               ? {
                   ...a,
                   balance: newBalance,
@@ -323,6 +351,7 @@ export default function TradesPage() {
                 status: "Closed" as const,
                 exitDate,
                 screenshots: mergedScreenshots,
+                lessons: lesson || t.lessons,
               }
             : t,
         ),

@@ -17,6 +17,7 @@ export type NewAccount = {
   currency: string;
   initialBalance: number;
   currentBalance?: number;
+  dailyCommission: number;
   propFirm: null | {
     phase: string;
     target: number;
@@ -138,10 +139,12 @@ export default function AddAccountForm({
     const accountNumber = String(form.get("accountNumber") ?? "").trim();
     const balanceText = String(form.get("initialBalance") ?? "");
     const currentBalanceText = String(form.get("currentBalance") ?? "").trim();
+    const commissionText = String(form.get("dailyCommission") ?? "").trim();
     const initialBalance = Number(balanceText);
     const currentBalance = currentBalanceText
       ? Number(currentBalanceText)
       : initialBalance;
+    const dailyCommission = commissionText ? Number(commissionText) : 0;
 
     if (
       !name ||
@@ -150,10 +153,12 @@ export default function AddAccountForm({
       !Number.isFinite(initialBalance) ||
       initialBalance < 0 ||
       (currentBalanceText !== "" &&
-        (!Number.isFinite(currentBalance) || currentBalance < 0))
+        (!Number.isFinite(currentBalance) || currentBalance < 0)) ||
+      !Number.isFinite(dailyCommission) ||
+      dailyCommission < 0
     ) {
       setError(
-        "Enter an account name, broker, and valid starting/current balances.",
+        "Enter an account name, broker, valid balances, and a valid daily commission.",
       );
       return;
     }
@@ -205,6 +210,7 @@ export default function AddAccountForm({
       currency: String(form.get("currency") ?? "USD"),
       initialBalance,
       currentBalance,
+      dailyCommission,
       propFirm,
     };
 
@@ -354,11 +360,26 @@ export default function AddAccountForm({
                   className={field}
                 />
               </label>
+
+              <label className="block text-sm font-medium text-slate-300">
+                Daily commission
+                <input
+                  name="dailyCommission"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  placeholder="0.00"
+                  className={field}
+                />
+              </label>
             </div>
 
             <p className="-mt-1 text-xs leading-relaxed text-slate-500">
               Use a current balance below the initial balance for accounts
               already in drawdown. Leave it blank to use the initial balance.
+              Daily commission is the prop firm charge removed each day; set 0
+              if there is none.
             </p>
           </section>
 

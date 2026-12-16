@@ -7,6 +7,38 @@ const field =
   "mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm text-white";
 
 const MAX_IMAGE_SIZE = 700_000;
+const MAX_BEFORE_IMAGES = 5;
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function readImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The image could not be read."));
+    };
+    reader.onerror = () => reject(new Error("The image could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function currentTime() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(
+    now.getMinutes(),
+  ).padStart(2, "0")}`;
+}
+
+function sessionForTime(time: string, assetClass: Market) {
+  if (assetClass !== "Forex") return "Other / 24-hour market";
+
+  const [hours, minutes] = time.split(":").map(Number);
+  const total = (hours || 0) * 60 + (minutes || 0);
+
+  if (total >= 22 * 60 || total < 7 * 60) return "Asian";
+  if (total < 16 * 60) return "London";
+  return "New York";
+}
 
 const instrumentPlaceholders: Record<Market, string> = {
   Forex: "e.g. EURUSD",
@@ -27,50 +59,86 @@ export default function TradeForm({
   onSave: (trade: Trade) => void;
   onClose: () => void;
 }) {
-  const [beforeScreenshot, setBeforeScreenshot] = useState("");
+  const [beforeScreenshots, setBeforeScreenshots] = useState<string[]>([]);
   const [imageError, setImageError] = useState("");
+  const [accountId, setAccountId] = useState("");
+  const [riskAmount, setRiskAmount] = useState("");
+  const [entryTime, setEntryTime] = useState(currentTime());
+  const [formError, setFormError] = useState("");
 
-  function handleImage(file: File | null) {
+  const selectedAccount = accounts.find((item) => item.id === accountId) ?? null;
+  const balance = selectedAccount?.balance ?? 0;
+  const riskValue = Number(riskAmount);
+  const riskPct =
+    balance > 0 && Number.isFinite(riskValue) && riskValue > 0
+      ? (riskValue / balance) * 100
+      : 0;
+  const autoSession = sessionForTime(entryTime, assetClass);
+
+  function handleBeforeImages(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+
+    const remaining = MAX_BEFORE_IMAGES - beforeScreenshots.length;
+    const accepted: File[] = [];
+    const problems: string[] = [];
+
+    for (const file of files) {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        problems.push(`${file.name}: use JPG, PNG, or WebP.`);
+      } else if (file.size > MAX_IMAGE_SIZE) {
+        problems.push(`${file.name}: image must be under 700KB.`);
+      } else if (accepted.length >= remaining) {
+        problems.push(`${file.name}: maximum ${MAX_BEFORE_IMAGES} images.`);
+      } else {
+        accepted.push(file);
+      }
+    }
+
+    if (accepted.length === 0) {
+      setImageError(problems.join(" "));
+      return;
+    }
+
     setImageError("");
+    Promise.all(accepted.map(readImageFile))
+      .then((loaded) => {
+        setBeforeScreenshots((previous) =>
+          [...previous, ...loaded].slice(0, MAX_BEFORE_IMAGES),
+        );
+        setImageError(problems.join(" "));
+      })
+      .catch(() => {
+        setImageError("One or more images could not be read.");
+      });
+  }
 
-    if (!file) {
-      setBeforeScreenshot("");
-      return;
-    }
-
-    if (!file.type.startsWith("image/")) {
-      setImageError("Please select an image file.");
-      setBeforeScreenshot("");
-      return;
-    }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      setImageError("Image is too large. Please use one under 700KB.");
-      setBeforeScreenshot("");
-      return;
-    }
-
-    const reader = new FileReader();
-
-    reader.onload = () => {
-      setBeforeScreenshot(String(reader.result));
-    };
-
-    reader.onerror = () => {
-      setImageError("The image could not be read.");
-      setBeforeScreenshot("");
-    };
-
-    reader.readAsDataURL(file);
+  function removeBeforeImage(index: number) {
+    setBeforeScreenshots((previous) =>
+      previous.filter((_, imageIndex) => imageIndex !== index),
+    );
+    setImageError("");
   }
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setFormError("");
 
     const form = new FormData(event.currentTarget);
-    const account = accounts.find((item) => item.id === form.get("account"));
+    const account = accounts.find((item) => item.id === accountId);
 
-    if (!account) return;
+    if (!account) {
+      setFormError("Select a trading account.");
+      return;
+    }
+
+    const risk = Number(riskAmount);
+    if (!Number.isFinite(risk) || risk <= 0 || risk > account.balance) {
+      setFormError(
+        "Risk amount must be greater than zero and no more than the account balance.",
+      );
+      return;
+    }
 
     const trade: Trade = {
       id: crypto.randomUUID(),
@@ -84,21 +152,21 @@ export default function TradeForm({
       stopLoss: Number(form.get("stopLoss")),
       takeProfit: Number(form.get("takeProfit")),
       lotSize: Number(form.get("lotSize")),
-      riskPct: Number(form.get("riskPct")),
+      riskPct: Math.round((risk / account.balance) * 10000) / 100,
+      riskAmount: risk,
+      entryTime,
       pnl: null,
       status: "Open",
       date: String(form.get("date")),
       compliant: form.get("compliant") === "yes",
       timeframe: String(form.get("timeframe") || ""),
-      session: String(form.get("session") || ""),
+      session: autoSession,
       setup: String(form.get("setup") || "").trim(),
       psychology: String(form.get("psychology") || ""),
       mistakes: String(form.get("mistakes") || "").trim() || undefined,
       explanation: String(form.get("explanation") || "").trim() || undefined,
-      screenshots: beforeScreenshot
-        ? {
-            before: beforeScreenshot,
-          }
+      screenshots: beforeScreenshots.length
+        ? { before: beforeScreenshots }
         : undefined,
     };
 
@@ -115,11 +183,22 @@ export default function TradeForm({
         <p className="mt-1 text-sm text-slate-400">
           This trade will be saved under {assetClass}.
         </p>
+        {formError && (
+          <p role="alert" className="mt-2 text-sm text-red-400">
+            {formError}
+          </p>
+        )}
       </div>
 
       <label className="block text-sm">
         Trading account
-        <select name="account" className={field} required defaultValue="">
+        <select
+          name="account"
+          value={accountId}
+          onChange={(event) => setAccountId(event.target.value)}
+          className={field}
+          required
+        >
           <option value="" disabled>
             Select an account
           </option>
@@ -221,16 +300,29 @@ export default function TradeForm({
         </label>
 
         <label className="block text-sm">
-          Risk percentage
+          Risk amount ({selectedAccount?.currency || "USD"})
           <input
-            name="riskPct"
+            name="riskAmount"
             type="number"
-            step="any"
-            min="0"
-            max="100"
+            inputMode="decimal"
+            step="0.01"
+            min="0.01"
+            value={riskAmount}
+            onChange={(event) => setRiskAmount(event.target.value)}
             className={field}
             required
           />
+          <span className="mt-1 block text-xs text-slate-500">
+            {balance > 0
+              ? `Risk: ${riskPct.toFixed(2)}% of ${new Intl.NumberFormat(
+                  "en-US",
+                  {
+                    style: "currency",
+                    currency: selectedAccount?.currency || "USD",
+                  },
+                ).format(balance)} balance.`
+              : "Select an account with a balance."}
+          </span>
         </label>
 
         <label className="block text-sm">
@@ -246,17 +338,36 @@ export default function TradeForm({
             <option value="D1">D1</option>
             <option value="W1">W1</option>
           </select>
+          <span className="mt-1 block text-xs text-slate-500">
+            The chart interval you traded (M5, H1, D1). Not the stop or target.
+          </span>
+        </label>
+
+        <label className="block text-sm">
+          Entry time
+          <input
+            name="entryTime"
+            type="time"
+            value={entryTime}
+            onChange={(event) => setEntryTime(event.target.value)}
+            className={field}
+            required
+          />
+          <span className="mt-1 block text-xs text-slate-500">
+            Used to auto-detect the trading session.
+          </span>
         </label>
 
         <label className="block text-sm">
           Trading session
-          <select name="session" className={field} defaultValue="">
-            <option value="">Select session</option>
-            <option value="Asian">Asian</option>
-            <option value="London">London</option>
-            <option value="New York">New York</option>
-            <option value="Other">Other / 24-hour market</option>
-          </select>
+          <input
+            value={autoSession}
+            readOnly
+            className={`${field} bg-slate-950/70 text-slate-300`}
+          />
+          <span className="mt-1 block text-xs text-slate-500">
+            Auto-detected from entry time and your device time.
+          </span>
         </label>
       </div>
 
@@ -337,38 +448,45 @@ export default function TradeForm({
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={(event) => handleImage(event.target.files?.[0] ?? null)}
+                    multiple
+                    onChange={handleBeforeImages}
                     className="mt-2 block w-full text-sm text-slate-400 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-400 file:px-3 file:py-2 file:text-sm file:font-medium file:text-black"
                   />
                 </label>
 
                 <p className="mt-2 text-xs text-slate-500">
-                  Use JPG, PNG or WebP under 700KB.
+                  Select several images. Up to {MAX_BEFORE_IMAGES} images.
+                  JPG, PNG or WebP under 700KB each.
                 </p>
 
                 {imageError && (
                   <p className="mt-2 text-sm text-red-400">{imageError}</p>
                 )}
 
-                {beforeScreenshot && (
+                {beforeScreenshots.length > 0 && (
                   <div className="mt-4">
                     <p className="mb-2 text-xs font-medium uppercase tracking-wider text-blue-400">
                       Preview
                     </p>
 
-                    <img
-                      src={beforeScreenshot}
-                      alt="Before-entry screenshot preview"
-                      className="max-h-72 w-full rounded-lg border border-slate-800 object-contain"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => setBeforeScreenshot("")}
-                      className="mt-2 text-xs text-red-400 hover:text-red-300"
-                    >
-                      Remove screenshot
-                    </button>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      {beforeScreenshots.map((image, index) => (
+                        <div key={`${image}-${index}`} className="min-w-0">
+                          <img
+                            src={image}
+                            alt={`Before-entry screenshot ${index + 1} preview`}
+                            className="max-h-40 w-full rounded-lg border border-slate-800 object-contain"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeBeforeImage(index)}
+                            className="mt-1 min-h-9 w-full rounded-lg text-xs text-red-400 hover:bg-red-400/10"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

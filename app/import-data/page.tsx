@@ -153,19 +153,23 @@ export default function ImportDataPage() {
           continue;
         }
 
-        const screenshots: Record<string, string> = {};
+        const screenshots: Record<string, string[]> = {};
 
         for (const slot of ["before", "during", "after"] as const) {
-          const image = t.screenshots?.[slot];
-          if (!image) continue;
+          const images = t.screenshots?.[slot];
+          if (!images?.length) continue;
 
-          const path = await uploadDataUrl(
-            image,
-            `${userId}/trades/${t.id}/${slot}`,
-          );
+          const paths: string[] = [];
+          for (const image of images) {
+            const path = await uploadDataUrl(
+              image,
+              `${userId}/trades/${t.id}/${slot}`,
+            );
+            if (path) paths.push(path);
+            else failedImages += 1;
+          }
 
-          if (path) screenshots[slot] = path;
-          else failedImages += 1;
+          if (paths.length) screenshots[slot] = paths;
         }
 
         tradeRows.push({

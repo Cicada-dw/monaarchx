@@ -38,6 +38,8 @@ export type Account = {
   equity: number;
   initial: number;
   status?: "Open" | "Closed";
+  dailyCommission?: number;
+  lastCommissionDate?: string;
   propFirm: null | {
     phase: string;
     current: number;
@@ -49,6 +51,12 @@ export type Account = {
     consistencyRule?: number;
     result?: "Passed" | "Failed" | "Funded" | null;
   };
+};
+
+export type TradeScreenshots = {
+  before?: string[];
+  during?: string[];
+  after?: string[];
 };
 
 export type Trade = {
@@ -64,6 +72,8 @@ export type Trade = {
   takeProfit: number;
   lotSize: number;
   riskPct: number;
+  riskAmount?: number;
+  entryTime?: string;
   pnl: number | null;
   status: "Open" | "Closed";
   date: string;
@@ -72,11 +82,8 @@ export type Trade = {
   timeframe?: string;
   session?: string;
   setup?: string;
-  screenshots?: {
-    before?: string;
-    during?: string;
-    after?: string;
-  };
+  lessons?: string;
+  screenshots?: TradeScreenshots;
   psychology?: string;
   mistakes?: string;
   explanation?: string;

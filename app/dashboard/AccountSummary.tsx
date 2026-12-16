@@ -5,8 +5,8 @@ const money = (n: number, currency: string) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(n);
 
 const dateKey = (d: Date) =>
@@ -130,11 +130,21 @@ export default function AccountSummary({
   const bestDay = [...byDay.entries()].sort((a, b) => b[1] - a[1])[0];
   const tradingDays = byDay.size;
 
-  const firstJournal = journal.length
-    ? journal.reduce((min, entry) => (entry.date < min ? entry.date : min), journal[0].date)
+  const tradeIds = new Set(trades.map((trade) => trade.id));
+  const accountJournal = journal.filter(
+    (entry) => entry.tradeId && tradeIds.has(entry.tradeId),
+  );
+  const firstJournal = accountJournal.length
+    ? accountJournal.reduce(
+        (min, entry) => (entry.date < min ? entry.date : min),
+        accountJournal[0].date,
+      )
     : null;
-  const firstTrade = closed.length
-    ? closed.reduce((min, t) => (t.date < min ? t.date : min), closed[0].date)
+  const firstTrade = trades.length
+    ? trades.reduce(
+        (min, trade) => (trade.date < min ? trade.date : min),
+        trades[0].date,
+      )
     : null;
   const anchor = firstJournal ?? firstTrade;
 
@@ -187,7 +197,7 @@ export default function AccountSummary({
             {account.broker} · {account.number || account.type} · {account.type}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Start {anchor ?? "—"} · {daysSince} days since first journal
+            Start {anchor ?? "—"} · {daysSince} days since first journal/trade
           </p>
         </div>
 
@@ -363,9 +373,9 @@ export default function AccountSummary({
           />
         )}
         <Stat
-          label="Days Since First Journal"
+          label="Days Since First Journal/Trade"
           value={`${daysSince}d`}
-          hint={anchor ?? "No journal yet"}
+          hint={anchor ?? "No journal or trade yet"}
         />
         {phase && (
           <Stat

@@ -139,7 +139,10 @@ export default function WithdrawDialog({
               {new Intl.NumberFormat("en-US", {
                 style: "currency",
                 currency: account.currency,
-                maximumFractionDigits: 0,
+                minimumFractionDigits: Number.isInteger(account.balance)
+                  ? 0
+                  : 2,
+                maximumFractionDigits: 2,
               }).format(account.balance)}
             </span>
           </div>

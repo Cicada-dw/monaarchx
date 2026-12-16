@@ -8,9 +8,31 @@ const money = (n: number, currency = "USD") =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(n);
+
+const money2 = (n: number, currency = "USD") =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(n);
+
+function openRisk(account: Account, trades: Trade[]) {
+  const openTrades = trades.filter(
+    (trade) => trade.accountId === account.id && trade.status === "Open",
+  );
+  const amount = openTrades.reduce(
+    (sum, trade) =>
+      sum +
+      (trade.riskAmount ?? account.balance * (trade.riskPct / 100)),
+    0,
+  );
+  const pct = account.balance > 0 ? (amount / account.balance) * 100 : 0;
+  return { amount, pct, count: openTrades.length };
+}
 
 function accountNumber(number: string) {
   const digits = number.replace(/[^\d.-]/g, "");
@@ -183,6 +205,7 @@ export default function AccountsOverview({
             ? "text-emerald-400"
             : "text-slate-500"
           : "text-slate-400";
+        const risk = openRisk(a, trades);
 
         return (
           <div
@@ -230,6 +253,15 @@ export default function AccountsOverview({
                     {money(pnl, "USD")}
                   </p>
                 </div>
+              </div>
+
+              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                <span>Open risk</span>
+                <span className="tabular-nums">
+                  {risk.count
+                    ? `${money2(risk.amount, a.currency || "USD")} (${risk.pct.toFixed(2)}%)`
+                    : "None"}
+                </span>
               </div>
 
               <div className="mt-3 w-full">
@@ -314,6 +346,16 @@ function PersonalAccountsCard({
   const totalInitial = accounts.reduce((sum, account) => sum + account.initial, 0);
   const totalBalance = accounts.reduce((sum, account) => sum + account.balance, 0);
   const totalPnl = totalBalance - totalInitial;
+  const totalOpenRiskAmount = accounts.reduce(
+    (sum, account) => sum + openRisk(account, trades).amount,
+    0,
+  );
+  const totalOpenRiskCount = accounts.reduce(
+    (sum, account) => sum + openRisk(account, trades).count,
+    0,
+  );
+  const totalOpenRiskPct =
+    totalBalance > 0 ? (totalOpenRiskAmount / totalBalance) * 100 : 0;
 
   const points: { label: string; value: number }[] = [
     { label: "Start", value: totalInitial },
@@ -375,6 +417,15 @@ function PersonalAccountsCard({
           positive={totalPnl >= 0}
           id="personal-accounts"
         />
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>Open risk</span>
+        <span className="tabular-nums">
+          {totalOpenRiskCount
+            ? `${money2(totalOpenRiskAmount)} (${totalOpenRiskPct.toFixed(2)}%)`
+            : "None"}
+        </span>
       </div>
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2">

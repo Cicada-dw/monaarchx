@@ -8,8 +8,8 @@ const money = (n: number, currency: string) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(n);
 
 const formatPnl = (n: number, currency: string) => {

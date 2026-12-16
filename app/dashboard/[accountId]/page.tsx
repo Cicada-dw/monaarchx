@@ -27,8 +27,11 @@ import {
   startPhase2Account,
   syncAccountStatuses,
   updateAccountLimits,
+  updateAccountDailyCommission,
+  applyDailyCommission,
   type Phase2Input,
 } from "../../lib/supabaseData";
+import AccountCommissionDialog from "../AccountCommissionDialog";
 import AccountLimitsDialog from "../AccountLimitsDialog";
 import StartPhase2Dialog from "../StartPhase2Dialog";
 import WithdrawDialog from "../WithdrawDialog";
@@ -54,6 +57,13 @@ function Section({
   );
 }
 
+function localDateISO() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
+}
+
 function AccountDashboardInner() {
   const params = useParams();
   const accountId = Array.isArray(params.accountId)
@@ -66,6 +76,7 @@ function AccountDashboardInner() {
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [commissionOpen, setCommissionOpen] = useState(false);
   const [phase2Open, setPhase2Open] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -81,6 +92,24 @@ function AccountDashboardInner() {
         ]);
         setAccounts(accs);
         setTrades(trds);
+
+        const id = typeof accountId === "string" ? accountId : String(accountId);
+        const current = accs.find((a) => a.id === id);
+        if (
+          current &&
+          (current.dailyCommission ?? 0) > 0 &&
+          current.lastCommissionDate !== localDateISO()
+        ) {
+          const updated = await applyDailyCommission(id).catch(
+            () => null,
+          );
+          if (updated) {
+            setAccounts((prev) =>
+              prev.map((a) => (a.id === updated.id ? updated : a)),
+            );
+          }
+        }
+
         void syncAccountStatuses()
           .then((updated) => setAccounts(updated))
           .catch(() => {});
@@ -131,6 +160,57 @@ function AccountDashboardInner() {
 
   const router = useRouter();
 
+  async function applyCommissionNow() {
+    if (!account) return;
+    try {
+      const updated = await applyDailyCommission(account.id);
+      if (updated) {
+        setAccounts((prev) =>
+          prev.map((a) => (a.id === updated.id ? updated : a)),
+        );
+      }
+    } catch (error) {
+      window.alert(
+        `Could not apply commission: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }`,
+      );
+    }
+  }
+
+  async function saveCommission(value: number) {
+    if (!account) return;
+    const updated = await updateAccountDailyCommission(account.id, value);
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === updated.id ? updated : a)),
+    );
+  }
+
+  useEffect(() => {
+    if (
+      !account ||
+      (account.dailyCommission ?? 0) <= 0 ||
+      account.status === "Closed"
+    ) {
+      return;
+    }
+
+    const id = window.setInterval(() => {
+      if (account.lastCommissionDate === localDateISO()) return;
+      applyDailyCommission(account.id)
+        .then((updated) => {
+          if (updated) {
+            setAccounts((prev) =>
+              prev.map((a) => (a.id === updated.id ? updated : a)),
+            );
+          }
+        })
+        .catch(() => {});
+    }, 60_000);
+
+    return () => window.clearInterval(id);
+  }, [account?.id, account?.dailyCommission, account?.lastCommissionDate]);
+
   async function startPhase2(input: Phase2Input) {
     if (!account) return;
     const created = await startPhase2Account(account, input);
@@ -168,11 +248,20 @@ function AccountDashboardInner() {
     new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: account.currency || "USD",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+
+  const money2 = (n: number) =>
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: account.currency || "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(n);
 
   const startingBalance = account.initial;
+  const today = localDateISO();
   const isPropFirm = /challenge|funded/i.test(account.type);
   const phase = isPropFirm ? account.propFirm : null;
   const phasePassed =
@@ -234,6 +323,44 @@ function AccountDashboardInner() {
         )}
       </div>
 
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+        <div className="min-w-0">
+          <p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">
+            Daily commission
+          </p>
+          <p className="mt-1 text-lg font-semibold tabular-nums">
+            {money2(account.dailyCommission ?? 0)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Last deducted:{" "}
+            {account.lastCommissionDate
+              ? new Date(`${account.lastCommissionDate}T00:00:00`).toLocaleDateString(
+                  "en-US",
+                )
+              : "Not yet"}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={applyCommissionNow}
+            disabled={(account.dailyCommission ?? 0) <= 0 || account.status === "Closed"}
+            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+          >
+            {account.lastCommissionDate === today
+              ? "Applied today"
+              : "Deduct today"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommissionOpen(true)}
+            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            Edit
+          </button>
+        </div>
+      </div>
+
       {phasePassed && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-4 py-3">
           <div>
@@ -277,6 +404,14 @@ function AccountDashboardInner() {
               );
               setLimitsOpen(false);
             }}
+          />
+        )}
+
+        {commissionOpen && (
+          <AccountCommissionDialog
+            account={account}
+            onClose={() => setCommissionOpen(false)}
+            onSave={saveCommission}
           />
         )}
 

@@ -24,12 +24,8 @@ export default function TradeDetailsModal({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [viewingImage, setViewingImage] = useState<string | null>(null);
-  const [beforeUrl, setBeforeUrl] = useState<string | undefined>(
-    trade.screenshots?.before,
-  );
-  const [afterUrl, setAfterUrl] = useState<string | undefined>(
-    trade.screenshots?.after,
-  );
+  const [beforeUrls, setBeforeUrls] = useState<string[]>([]);
+  const [afterUrls, setAfterUrls] = useState<string[]>([]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -45,14 +41,18 @@ export default function TradeDetailsModal({
   useEffect(() => {
     let active = true;
     async function load() {
-      if (trade.screenshots?.before) {
-        const url = await getScreenshotUrl(trade.screenshots.before);
-        if (active) setBeforeUrl(url);
-      }
-      if (trade.screenshots?.after) {
-        const url = await getScreenshotUrl(trade.screenshots.after);
-        if (active) setAfterUrl(url);
-      }
+      const before = trade.screenshots?.before ?? [];
+      const after = trade.screenshots?.after ?? [];
+
+      const beforeResolved = await Promise.all(
+        before.map((path) => getScreenshotUrl(path)),
+      );
+      if (active) setBeforeUrls(beforeResolved);
+
+      const afterResolved = await Promise.all(
+        after.map((path) => getScreenshotUrl(path)),
+      );
+      if (active) setAfterUrls(afterResolved);
     }
     load();
     return () => {
@@ -60,9 +60,9 @@ export default function TradeDetailsModal({
     };
   }, [trade.id, trade.screenshots?.before, trade.screenshots?.after]);
 
-  const screenshots = [
-    { label: "Before entry", image: beforeUrl },
-    { label: "After exit", image: afterUrl },
+  const screenshotGroups = [
+    { label: "Before entry", images: beforeUrls },
+    { label: "After exit", images: afterUrls },
   ];
 
   const pnlText =
@@ -143,8 +143,20 @@ export default function TradeDetailsModal({
             <Row label="Stop loss" value={trade.stopLoss} />
             <Row label="Take profit" value={trade.takeProfit} />
             <Row label="Lot size" value={trade.lotSize} />
+            <Row
+              label="Risk amount"
+              value={
+                trade.riskAmount != null
+                  ? trade.riskAmount.toFixed(2)
+                  : "—"
+              }
+            />
             <Row label="Risk %" value={`${trade.riskPct}%`} />
-            <Row label="Timeframe" value={trade.timeframe || "—"} />
+            <Row label="Entry time" value={trade.entryTime || "—"} />
+            <Row
+              label="Timeframe (chart interval)"
+              value={trade.timeframe || "—"}
+            />
             <Row label="Session" value={trade.session || "—"} />
             <Row label="Setup" value={trade.setup || "—"} />
             <Row
@@ -176,35 +188,46 @@ export default function TradeDetailsModal({
                   {trade.explanation || "—"}
                 </dd>
               </div>
+              <div>
+                <dt className="text-xs text-slate-500">Lesson / what I learned</dt>
+                <dd className="mt-1 whitespace-pre-wrap text-slate-300">
+                  {trade.lessons || "—"}
+                </dd>
+              </div>
             </dl>
           </div>
 
           <div className="mt-6 space-y-5">
-            {screenshots.map((shot) => (
-              <section key={shot.label}>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-400">
-                  {shot.label}
-                </h3>
-                {shot.image ? (
-                  <button
-                    type="button"
-                    onClick={() => setViewingImage(shot.image ?? null)}
-                    title="View full size"
-                    className="mt-3 block w-full overflow-hidden rounded-lg border border-slate-800 hover:border-blue-400/60"
-                  >
-                    <img
-                      src={shot.image}
-                      alt={`${trade.instrument} ${shot.label} screenshot`}
-                      className="max-h-72 w-full bg-slate-950 object-contain"
-                    />
-                  </button>
-                ) : (
-                  <p className="mt-2 rounded-lg border border-dashed border-slate-700 p-4 text-sm text-slate-500">
-                    No screenshot attached.
-                  </p>
-                )}
-              </section>
-            ))}
+            {screenshotGroups.map((group) => (
+            <section key={group.label}>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-400">
+                {group.label}
+              </h3>
+              {group.images.length > 0 ? (
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {group.images.map((url, index) => (
+                    <button
+                      key={`${group.label}-${index}`}
+                      type="button"
+                      onClick={() => setViewingImage(url)}
+                      title="View full size"
+                      className="overflow-hidden rounded-lg border border-slate-800 hover:border-blue-400/60"
+                    >
+                      <img
+                        src={url}
+                        alt={`${trade.instrument} ${group.label} screenshot ${index + 1}`}
+                        className="max-h-56 w-full bg-slate-950 object-contain"
+                      />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 rounded-lg border border-dashed border-slate-700 p-4 text-sm text-slate-500">
+                  No screenshot attached.
+                </p>
+              )}
+            </section>
+          ))}
           </div>
         </div>
 

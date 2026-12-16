@@ -15,6 +15,13 @@ import {
   type Profile,
 } from "../store";
 
+function todayDateString() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
+}
+
 type AccountRow = {
   id: string;
   name: string;
@@ -26,6 +33,8 @@ type AccountRow = {
   balance: number | string;
   equity: number | string;
   initial: number | string;
+  daily_commission: number | string;
+  last_commission_date: string | null;
   prop_firm: {
     phase: string;
     current: number | string;
@@ -54,6 +63,8 @@ type TradeRow = {
   take_profit: number | string | null;
   lot_size: number | string;
   risk_pct: number | string;
+  risk_amount: number | string | null;
+  entry_time: string | null;
   pnl: number | string | null;
   status: "Open" | "Closed";
   date: string;
@@ -62,7 +73,14 @@ type TradeRow = {
   timeframe: string | null;
   session: string | null;
   setup: string | null;
-  screenshots: { before?: string; during?: string; after?: string } | null;
+  lessons: string | null;
+  screenshots:
+    | {
+        before?: string | string[];
+        during?: string | string[];
+        after?: string | string[];
+      }
+    | null;
   psychology: string | null;
   mistakes: string | null;
   explanation: string | null;
@@ -86,6 +104,8 @@ export function mapAccount(row: AccountRow): Account {
           ? "Closed"
           : "Open"
         : row.status ?? "Open",
+    dailyCommission: Number(row.daily_commission ?? 0),
+    lastCommissionDate: row.last_commission_date || undefined,
     propFirm: row.prop_firm
       ? {
           phase: row.prop_firm.phase,
@@ -119,6 +139,31 @@ export function mapAccount(row: AccountRow): Account {
   };
 }
 
+function screenshotList(
+  value: string | string[] | null | undefined,
+): string[] | undefined {
+  if (!value) return undefined;
+  const list = Array.isArray(value) ? value : [value];
+  const cleaned = list.map((item) => item.trim()).filter(Boolean);
+  return cleaned.length ? cleaned : undefined;
+}
+
+function normalizeScreenshots(
+  screenshots: TradeRow["screenshots"],
+): Trade["screenshots"] {
+  if (!screenshots) return undefined;
+
+  const normalized = {
+    before: screenshotList(screenshots.before),
+    during: screenshotList(screenshots.during),
+    after: screenshotList(screenshots.after),
+  };
+
+  return normalized.before || normalized.during || normalized.after
+    ? normalized
+    : undefined;
+}
+
 export function mapTrade(row: TradeRow): Trade {
   return {
     id: row.id,
@@ -133,6 +178,8 @@ export function mapTrade(row: TradeRow): Trade {
     takeProfit: row.take_profit != null ? Number(row.take_profit) : 0,
     lotSize: Number(row.lot_size),
     riskPct: Number(row.risk_pct),
+    riskAmount: row.risk_amount != null ? Number(row.risk_amount) : undefined,
+    entryTime: row.entry_time || undefined,
     pnl: row.pnl != null ? Number(row.pnl) : null,
     status: row.status,
     date: row.date,
@@ -141,10 +188,11 @@ export function mapTrade(row: TradeRow): Trade {
     timeframe: row.timeframe || undefined,
     session: row.session || undefined,
     setup: row.setup || undefined,
-    screenshots: row.screenshots || undefined,
+    screenshots: normalizeScreenshots(row.screenshots),
     psychology: row.psychology ?? undefined,
     mistakes: row.mistakes ?? undefined,
     explanation: row.explanation ?? undefined,
+    lessons: row.lessons ?? undefined,
   };
 }
 
@@ -583,6 +631,7 @@ export async function createAccount(
     currency: string;
     initialBalance: number;
     currentBalance?: number;
+    dailyCommission?: number;
     propFirm: {
       phase: string;
       target: number;
@@ -617,6 +666,8 @@ export async function createAccount(
       balance: data.currentBalance ?? data.initialBalance,
       equity: data.currentBalance ?? data.initialBalance,
       initial: data.initialBalance,
+      daily_commission: data.dailyCommission ?? 0,
+      last_commission_date: todayDateString(),
       prop_firm: safePropFirm
         ? {
             phase: safePropFirm.phase,
@@ -808,6 +859,8 @@ export async function createTrade(trade: Trade): Promise<Trade> {
       take_profit: trade.takeProfit,
       lot_size: trade.lotSize,
       risk_pct: trade.riskPct,
+      risk_amount: trade.riskAmount ?? null,
+      entry_time: trade.entryTime || null,
       pnl: trade.pnl,
       status: trade.status,
       date: trade.date,
@@ -1007,7 +1060,8 @@ export async function closeTradeInDb(
   exitPrice: number,
   pnl: number,
   exitDate: string,
-  screenshots?: { before?: string; during?: string; after?: string },
+  screenshots?: Trade["screenshots"],
+  lesson?: string,
 ) {
   const { error } = await supabase
     .from("trades")
@@ -1016,6 +1070,7 @@ export async function closeTradeInDb(
       pnl,
       status: "Closed",
       exit_date: exitDate,
+      lessons: lesson ?? null,
       screenshots: screenshots || null,
     })
     .eq("id", tradeId);
@@ -1038,6 +1093,72 @@ export async function updateAccountBalance(
     .update({ balance, equity, prop_firm: propFirm })
     .eq("id", accountId);
   if (error) throw error;
+}
+
+export async function updateAccountDailyCommission(
+  accountId: string,
+  dailyCommission: number,
+): Promise<Account> {
+  const { data: updated, error } = await supabase
+    .from("accounts")
+    .update({ daily_commission: dailyCommission })
+    .eq("id", accountId)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapAccount(updated as AccountRow);
+}
+
+export async function applyDailyCommission(
+  accountId: string,
+): Promise<Account | null> {
+  const { data: row, error: selectError } = await supabase
+    .from("accounts")
+    .select("*")
+    .eq("id", accountId)
+    .single();
+  if (selectError) throw selectError;
+  if (!row) return null;
+
+  const account = mapAccount(row as AccountRow);
+  const today = todayDateString();
+
+  if (
+    account.status === "Closed" ||
+    !account.dailyCommission ||
+    account.dailyCommission <= 0 ||
+    account.lastCommissionDate === today
+  ) {
+    return account;
+  }
+
+  const newBalance = Math.max(0, account.balance - account.dailyCommission);
+  const returnPct =
+    account.initial > 0
+      ? ((newBalance - account.initial) / account.initial) * 100
+      : 0;
+  const newProp = account.propFirm
+    ? {
+        ...account.propFirm,
+        current: Number(returnPct.toFixed(2)),
+        closed: Number(returnPct.toFixed(2)) >= account.propFirm.target,
+      }
+    : account.propFirm;
+
+  const { data: updated, error } = await supabase
+    .from("accounts")
+    .update({
+      balance: newBalance,
+      equity: newBalance,
+      last_commission_date: today,
+      prop_firm: newProp,
+    })
+    .eq("id", accountId)
+    .select()
+    .single();
+  if (error) throw error;
+
+  return mapAccount(updated as AccountRow);
 }
 
 export async function uploadScreenshotIfNeeded(

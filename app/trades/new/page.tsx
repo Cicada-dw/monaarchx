@@ -59,17 +59,23 @@ export default function NewTradePage() {
     if (!market) return;
 
     try {
-      let beforePath: string | undefined;
-      if (trade.screenshots?.before) {
-        beforePath = await uploadScreenshotIfNeeded(
-          trade.screenshots.before,
-          `trades/${trade.id}/before`,
-        );
+      let beforePaths: string[] = [];
+      if (trade.screenshots?.before?.length) {
+        for (let i = 0; i < trade.screenshots.before.length; i++) {
+          const path = await uploadScreenshotIfNeeded(
+            trade.screenshots.before[i],
+            `trades/${trade.id}/before/${i + 1}`,
+          );
+          if (path) beforePaths.push(path);
+        }
       }
 
       const toSave: Trade = {
         ...trade,
-        screenshots: beforePath ? { before: beforePath } : trade.screenshots,
+        screenshots: {
+          ...(trade.screenshots || {}),
+          ...(beforePaths.length ? { before: beforePaths } : {}),
+        },
       };
 
       await createTrade(toSave);
